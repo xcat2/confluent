@@ -29,6 +29,10 @@ import aiohmi.exceptions as pygexc
 import aiohttp
 from aiohttp.cookiejar import CookieJar
 
+# Give up on a stalled BMC after 60s, not aiohttp's 300s total
+DEFAULT_TIMEOUT = aiohttp.ClientTimeout(
+    total=None, sock_connect=30, sock_read=60)
+
 
 # Used as the separator for form data
 
@@ -275,7 +279,7 @@ class WebConnection:
         if isinstance(timeout, (int, float)):
             self.timeout = aiohttp.ClientTimeout(total=timeout)
         elif timeout is None:
-            self.timeout = aiohttp.client.DEFAULT_TIMEOUT
+            self.timeout = DEFAULT_TIMEOUT
         else:
             self.timeout = timeout 
         self.stdheaders = {}
