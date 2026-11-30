@@ -7,6 +7,7 @@ import socket
 import glob
 import ssl
 import sys
+from cryptography import x509
 path = os.path.dirname(os.path.realpath(__file__))
 path = os.path.realpath(os.path.join(path, '..', 'lib', 'python'))
 if path.startswith('/opt'):
@@ -73,12 +74,26 @@ def webserver_listening():
         return False
 
 
+def ca_constraints_valid(cacert):
+    try:
+        with open(cacert, 'rb') as certfile:
+            cert = x509.load_pem_x509_certificate(certfile.read())
+        constraints = cert.extensions.get_extension_for_class(
+            x509.BasicConstraints)
+    except (OSError, ValueError, x509.ExtensionNotFound):
+        return False
+    return constraints.critical and constraints.value.ca
+
+
 async def certificates_missing_ips(conn):
     # check if the tls can verify by the right CAs, then further
     # check if all ip addresses are in the certificate offered
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     for cacert in glob.glob('/var/lib/confluent/public/site/tls/*.pem'):
+        if not ca_constraints_valid(cacert):
+            emprint(
+                f'Certificate authority constraints may be rejected by some clients, for example dropping Ubuntu 26.04 install to interactive install: {cacert}')
         ctx.load_verify_locations(cacert)
     sock = ctx.wrap_socket(conn)
     crt = sock.getpeercert()
