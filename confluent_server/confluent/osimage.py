@@ -177,6 +177,7 @@ async def update_boot_esxi(profiledir, profile, label):
             'chain boot/efi/boot/bootx64.efi -c /confluent-public/os/{0}/boot/boot.cfg'.format(pname))
     finally:
         ipxeout.close()
+    shutil.copy(profiledir + '/boot.ipxe', profiledir + '/boot.ipxe.shim')
     await util.check_call(
         '/opt/confluent/bin/dir2img', '{0}/boot'.format(profiledir),
          '{0}/boot.img'.format(profiledir), profname, preexec_fn=relax_umask)
