@@ -51,6 +51,11 @@ if [ -e /tmp/confluentident/cnflnt.yml ]; then
     sed -n '/^net_cfgs:/,/^[^- ]/{/^[^- ]/!p}' /tmp/confluentident/cnflnt.yml |sed -n '/^-/,/^-/{/^-/!p}'| sed -e 's/^[- ]*//'> $tcfg
     autoconfigmethod=$(grep ^ipv4_method: $tcfg)
     autoconfigmethod=${autoconfigmethod#ipv4_method: }
+    nicvlanid=$(grep ^vlan_id: $tcfg | awk '{print $2}' | sed -e "s/'//g")
+    if [ -n "$nicvlanid" ]; then
+        echo "$nicvlanid" > /tmp/confluent.vlanid
+        localcli network vswitch standard portgroup set -p "Management Network" -v "$nicvlanid"
+    fi
     if [ "$autoconfigmethod" = "static" ]; then
         v4addr=$(grep ^ipv4_address: $tcfg)
         v4addr=${v4addr#ipv4_address: }
@@ -62,8 +67,10 @@ if [ -e /tmp/confluentident/cnflnt.yml ]; then
         fi
         v4nm=$(grep ipv4_netmask: $tcfg)
         v4nm=${v4nm#ipv4_netmask: }
-        while ! localcli network ip interface ipv4 set -i vmk0 -I $v4addr -N $v4nm -g $v4gw -t static; do echo "Retrying..."; sleep 5; done
-        while ! localcli network ip route ipv4 add -n default -g $v4gw; do sleep 1; done
+        while ! localcli network ip interface ipv4 set -i vmk0 -I $v4addr -N $v4nm -t static; do echo "Retrying..."; sleep 5; done
+        if [ -n "$v4gw" ]; then
+            while ! localcli network ip route ipv4 add -n default -g "$v4gw"; do sleep 1; done
+        fi
     fi
     hmackeyfile=$(mktemp)
     echo -n $(grep ^apitoken: /tmp/confluentident/cnflnt.yml|awk '{print $2}') > $hmackeyfile
