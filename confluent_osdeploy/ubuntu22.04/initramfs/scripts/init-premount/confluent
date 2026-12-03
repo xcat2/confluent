@@ -20,6 +20,10 @@ while ! grep NODENAME /custom-installation/confluent/confluent.info; do
         sed -n '/^net_cfgs:/,/^[^- ]/{/^[^- ]/!p}' cnflnt.yml |sed -n '/^-/,/^-/{/^-/!p}'| sed -e 's/^[- ]*//'> $tcfg
         autoconfigmethod=$(grep ^ipv4_method: $tcfg)
         autoconfigmethod=${autoconfigmethod#ipv4_method: }
+        nicvlanid=$(grep ^vlan_id: $tcfg | awk '{print $2}' | sed -e "s/'//g" -e s/null//)
+        if [ -n "$nicvlanid" ]; then
+            echo "$nicvlanid" > /tmp/confluent.vlanid
+        fi
         . /scripts/functions
         if [ "$autoconfigmethod" = "static" ]; then
             MYIP=$(grep ^ipv4_address: $tcfg | awk '{print $2}'|sed -e s'!/.*!!')
@@ -32,6 +36,11 @@ while ! grep NODENAME /custom-installation/confluent/confluent.info; do
             NIC=""
             while [ -z "$NIC" ]; do
                 for NICGUESS in $(ip link|grep LOWER_UP|grep -v LOOPBACK|cut -d ' ' -f 2 | sed -e 's/:$//'); do
+                    BARENIC=$NICGUESS
+                    if [ -n "$nicvlanid" ]; then
+                        ip link add link $NICGUESS name $NICGUESS.$nicvlanid type vlan id $nicvlanid
+                        NICGUESS=$NICGUESS.$nicvlanid
+                    fi
                     ip addr add dev $NICGUESS $v4addr
                     if [ ! -z "$MYGW" ]; then
                         ip route add default via $MYGW
@@ -40,12 +49,18 @@ while ! grep NODENAME /custom-installation/confluent/confluent.info; do
                         if openssl s_client -connect $dsrv:443 > /dev/null 2>&1; then
                             deploysrvs=$dsrv
                             NIC=$NICGUESS
+                            if [ -n "$nicvlanid" ]; then
+                                export VLAN=$NICGUESS:$BARENIC
+                            fi
                             break
                         fi
                     done
                     if [ -z "$NIC" ]; then
-                        ip -4 a flush dev $NICGUESS
-                    else
+                        if [ -n "$nicvlanid" ]; then
+                            ip link delete $NICGUESS
+                        else
+                            ip -4 a flush dev $NICGUESS
+                        fi
                         break
                     fi
                 done
@@ -65,6 +80,10 @@ while ! grep NODENAME /custom-installation/confluent/confluent.info; do
                 done
                 unset DEVICE DEVICE6 IP IP6 dev
         		[ -z "$1" ] || DEVICE=$1
+                if [ -n "$nicvlanid" ]; then
+                    export VLAN=$DEVICE.$nicvlanid:$DEVICE
+                    export DEVICE=$DEVICE.$nicvlanid
+                fi
 		        shift
                 configure_networking
                 echo $DEVICE > /tmp/autodetectnic
@@ -82,6 +101,9 @@ while ! grep NODENAME /custom-installation/confluent/confluent.info; do
                 done
                 if [ ! -f /run/confirmednic ]; then
                     echo "No connectivity to deployment servers, retrying..."
+                    if [ -n "$nicvlanid" ]; then
+                        ip link delete $DEVICE
+                    fi
 		            [ -z "$1" ] && set -- $ALLNETDEVS
                 fi
             done
@@ -195,6 +217,9 @@ EOF
 fi
 if [ ! -z "$cons" ]; then
     fcmdline="$fcmdline console=${cons#/dev/}"
+fi
+if [ -n "$nicvlanid" ]; then
+    fcmdline="$fcmdline vlan=$VLAN"
 fi
 echo $fcmdline > /custom-installation/confluent/fakecmdline
 mount -o bind /custom-installation/confluent/fakecmdline /proc/cmdline
