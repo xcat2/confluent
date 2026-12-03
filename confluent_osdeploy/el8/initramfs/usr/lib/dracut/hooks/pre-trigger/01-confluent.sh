@@ -361,10 +361,10 @@ if [ -e /lib/nm-lib.sh ]; then
         fi
     fi
 fi
+if [ -n "$vlanarg" ]; then
+    ip link del $ifname
+fi
 for NICGUESS in $(ip link|grep LOWER_UP|grep -v LOOPBACK| awk '{print $2}' | sed -e 's/:$//'); do
     ip addr flush dev $NICGUESS
     ip link set $NICGUESS down
 done
-if [ -n "$vlanarg" ]; then
-    ip link del $ifname
-fi
