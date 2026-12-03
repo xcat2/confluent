@@ -61,6 +61,7 @@ while ! grep NODENAME /custom-installation/confluent/confluent.info; do
                         else
                             ip -4 a flush dev $NICGUESS
                         fi
+                    else
                         break
                     fi
                 done
