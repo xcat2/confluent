@@ -39,6 +39,7 @@ while ! grep NODENAME /custom-installation/confluent/confluent.info; do
                     BARENIC=$NICGUESS
                     if [ -n "$nicvlanid" ]; then
                         ip link add link $NICGUESS name $NICGUESS.$nicvlanid type vlan id $nicvlanid
+			            ip link set $NICGUESS.$nicvlanid up
                         NICGUESS=$NICGUESS.$nicvlanid
                     fi
                     ip addr add dev $NICGUESS $v4addr
