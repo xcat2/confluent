@@ -403,7 +403,7 @@ class IpmiServer(object):
                 self.pending_sessions[sockaddr] = ServerSession(
                     self.authdata, self.kg, sockaddr, self.serversocket,
                     data[16:], self.uuid, bmc=self)
-                await newsession.send_open_session_response()
+                await self.pending_sessions[sockaddr].send_open_session_response()
                 return
             # ditch two byte, because ipmi2 header is two
             # bytes longer than ipmi1 (payload type added, payload length 2).
