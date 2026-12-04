@@ -1391,6 +1391,24 @@ class ElHandler(OsHandler):
             self.yumargs.extend(['--enablerepo=addrepo-*'])
         self.sourcepath = sourcepath
 
+    def link_rpmdb(self):
+        # host dnf writes the rpm db to the host's path, EL10 moved it to
+        # /usr/lib/sysimage/rpm. Link it to the image's path
+        hostdb = host_rpm_dbpath()
+        imgdb = '/var/lib/rpm' if int(self.oscategory[2:]) < 10 else '/usr/lib/sysimage/rpm'
+        if not hostdb or hostdb == imgdb:
+            return None
+        link = os.path.join(self.targpath, hostdb.lstrip('/'))
+        if os.path.lexists(link):
+            return None
+        mkdirp(os.path.join(self.targpath, imgdb.lstrip('/')))
+        mkdirp(os.path.dirname(link))
+        os.symlink(os.path.relpath(imgdb, os.path.dirname(hostdb)), link)
+        # EL10 has this link itself, any other is removed after install
+        if imgdb == '/usr/lib/sysimage/rpm' and hostdb == '/var/lib/rpm':
+            return None
+        return link
+
     def set_target(self, targpath):
         self.targpath = targpath
         if not self.imported:
@@ -1435,7 +1453,12 @@ class ElHandler(OsHandler):
                 if run_constrainedx(fancy_chroot, (args, self.targpath)):
                     raise Exception('Installing kernel {0} failed'.format(kver))
         else:
-            subprocess.check_call(yumcmd + self.yumargs)
+            rpmdblink = self.link_rpmdb()
+            try:
+                subprocess.check_call(yumcmd + self.yumargs)
+            finally:
+                if rpmdblink:
+                    os.remove(rpmdblink)
         # boot entries written in the chroot carry the kernel command line of
         # the build system, and installing to disk writes its own entries
         for loadent in glob.glob(os.path.join(self.targpath, 'boot/loader/entries/*.conf')):
@@ -2292,6 +2315,22 @@ def fingerprint_source(sourcepath, args):
             if oshandler is not None:
                 return oshandler
     return oshandler
+
+def host_rpm_dbpath():
+    try:
+        import rpm
+        dbpath = rpm.expandMacro('%_dbpath')
+    except ImportError:
+        try:
+            dbpath = subprocess.check_output(
+                ['rpm', '--eval', '%_dbpath']).decode('utf8').strip()
+        except (subprocess.SubprocessError, FileNotFoundError):
+            return None
+    # skip an unexpanded or relative path
+    if not dbpath.startswith('/') or '%' in dbpath:
+        return None
+    return os.path.normpath(dbpath)
+
 
 def fingerprint_host_el(args, hostpath='/'):
     release = ''
