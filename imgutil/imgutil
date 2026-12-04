@@ -2336,14 +2336,13 @@ def fingerprint_host_el(args, hostpath='/'):
     release = ''
     if hostpath[0] != '/':
          hostpath = os.path.join(os.getcwd(), hostpath)
-    # EL9 and older keep the rpm database in /var/lib/rpm, EL10 moved it to
-    # /usr/lib/sysimage/rpm and links the old path there. The default of the
-    # host only finds the database of an image of the same generation.
-    dbpath = os.path.join(hostpath, 'var/lib/rpm')
-    if os.path.isdir(dbpath) and not os.path.islink(dbpath):
-        dbpath = '/var/lib/rpm'
-    else:
-        dbpath = None
+    # use the image's rpm db path, the host's may be of another EL generation
+    dbpath = None
+    for imgdb in ('/var/lib/rpm', '/usr/lib/sysimage/rpm'):
+        fulldb = os.path.join(hostpath, imgdb.lstrip('/'))
+        if os.path.isdir(fulldb) and not os.path.islink(fulldb):
+            dbpath = imgdb
+            break
     try:
         import rpm
         if dbpath:
