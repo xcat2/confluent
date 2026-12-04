@@ -1391,6 +1391,24 @@ class ElHandler(OsHandler):
             self.yumargs.extend(['--enablerepo=addrepo-*'])
         self.sourcepath = sourcepath
 
+    def link_rpmdb(self):
+        # host dnf writes the rpm db to the host's path, EL10 moved it to
+        # /usr/lib/sysimage/rpm. Link it to the image's path
+        hostdb = host_rpm_dbpath()
+        imgdb = '/var/lib/rpm' if int(self.oscategory[2:]) < 10 else '/usr/lib/sysimage/rpm'
+        if not hostdb or hostdb == imgdb:
+            return None
+        link = os.path.join(self.targpath, hostdb.lstrip('/'))
+        if os.path.lexists(link):
+            return None
+        mkdirp(os.path.join(self.targpath, imgdb.lstrip('/')))
+        mkdirp(os.path.dirname(link))
+        os.symlink(os.path.relpath(imgdb, os.path.dirname(hostdb)), link)
+        # EL10 has this link itself, any other is removed after install
+        if imgdb == '/usr/lib/sysimage/rpm' and hostdb == '/var/lib/rpm':
+            return None
+        return link
+
     def set_target(self, targpath):
         self.targpath = targpath
         if not self.imported:
@@ -1435,7 +1453,12 @@ class ElHandler(OsHandler):
                 if run_constrainedx(fancy_chroot, (args, self.targpath)):
                     raise Exception('Installing kernel {0} failed'.format(kver))
         else:
-            subprocess.check_call(yumcmd + self.yumargs)
+            rpmdblink = self.link_rpmdb()
+            try:
+                subprocess.check_call(yumcmd + self.yumargs)
+            finally:
+                if rpmdblink:
+                    os.remove(rpmdblink)
         # boot entries written in the chroot carry the kernel command line of
         # the build system, and installing to disk writes its own entries
         for loadent in glob.glob(os.path.join(self.targpath, 'boot/loader/entries/*.conf')):
@@ -2293,18 +2316,33 @@ def fingerprint_source(sourcepath, args):
                 return oshandler
     return oshandler
 
+def host_rpm_dbpath():
+    try:
+        import rpm
+        dbpath = rpm.expandMacro('%_dbpath')
+    except ImportError:
+        try:
+            dbpath = subprocess.check_output(
+                ['rpm', '--eval', '%_dbpath']).decode('utf8').strip()
+        except (subprocess.SubprocessError, FileNotFoundError):
+            return None
+    # skip an unexpanded or relative path
+    if not dbpath.startswith('/') or '%' in dbpath:
+        return None
+    return os.path.normpath(dbpath)
+
+
 def fingerprint_host_el(args, hostpath='/'):
     release = ''
     if hostpath[0] != '/':
          hostpath = os.path.join(os.getcwd(), hostpath)
-    # EL9 and older keep the rpm database in /var/lib/rpm, EL10 moved it to
-    # /usr/lib/sysimage/rpm and links the old path there. The default of the
-    # host only finds the database of an image of the same generation.
-    dbpath = os.path.join(hostpath, 'var/lib/rpm')
-    if os.path.isdir(dbpath) and not os.path.islink(dbpath):
-        dbpath = '/var/lib/rpm'
-    else:
-        dbpath = None
+    # use the image's rpm db path, the host's may be of another EL generation
+    dbpath = None
+    for imgdb in ('/var/lib/rpm', '/usr/lib/sysimage/rpm'):
+        fulldb = os.path.join(hostpath, imgdb.lstrip('/'))
+        if os.path.isdir(fulldb) and not os.path.islink(fulldb):
+            dbpath = imgdb
+            break
     try:
         import rpm
         if dbpath:
@@ -2946,6 +2984,15 @@ def pack_image(args):
         # modules built in exec or build were for that kernel
         sys.stderr.write('Warning: the newest kernel {0} is not in /boot, packing {1}\n'.format(
             newest, mostrecent))
+    oshandler = None
+    if not args.baseprofile:
+        oshandler = fingerprint_host(args, args.scratchdir)
+        if oshandler is None:
+            sys.stderr.write(
+                'The OS of {0} was not recognized, so a profile packed from it '
+                'would not boot. Use -b to take the boot configuration from '
+                'another profile\n'.format(packedfrom))
+            sys.exit(1)
     initrdname = os.path.join(args.scratchdir, 'boot/initramfs-{0}.img'.format(mostrecent))
     if not os.path.exists(initrdname):
         initrdname = os.path.join(args.scratchdir, 'boot/initrd-{0}'.format(mostrecent))
@@ -2990,57 +3037,51 @@ def pack_image(args):
         if '/' not in args.baseprofile:
             args.baseprofile = os.path.join('/var/lib/confluent/public/os', args.baseprofile)
         recursecp(args.baseprofile, outdir)
-        tryupdate = True
     else:
         if distpath and packedfrom != args.scratchdir and not os.path.exists(distpath):
             sys.stderr.write('Warning: {0}, the source of the image on the host it was built on, '
                              'does not exist here, the profile gets no distribution link\n'.format(distpath))
         elif distpath:
             os.symlink(distpath, os.path.join(outdir, 'distribution'))
-        oshandler = fingerprint_host(args, args.scratchdir)
-        tryupdate = False
-        if oshandler:
-            prettyname = oshandler.osname
-            with open(os.path.join(args.scratchdir, 'etc/os-release')) as osr:
-                osrdata = osr.read().split('\n')
-                for line in osrdata:
-                    if line.startswith('PRETTY_NAME="'):
-                        prettyname = line.replace(
-                            'PRETTY_NAME=', '').replace('"', '')
-            label = '{0} ({1})'.format(prettyname, 'Diskless Boot')
-            with open(os.path.join(outdir, 'profile.yaml'), 'w') as profiley:
-                profiley.write('label: {0}\nkernelargs: quiet # confluent_imagemethod=untethered|uncompressed|tethered # tethered is default when unspecified to save on memory, untethered will use more ram, but will not have any ongoing runtime root fs dependency on the http servers, uncompressed is like untethered, but trades even more ram for less cpu.\n'.format(label))
-            oscat = oshandler.oscategory
-            confdir = '/opt/confluent/lib/osdeploy/{}-diskless'.format(oscat)
-            packarch = imgarch if imgarch else os.uname().machine
-            archaddon = '/opt/confluent/lib/osdeploy/{}-diskless/initramfs/{}/addons.cpio'.format(oscat, packarch)
-            addonlink = os.path.join(outdir, 'boot/initramfs/addons.cpio')
-            if os.path.exists(archaddon):
-                os.symlink(archaddon, addonlink)
-            elif packarch == 'x86_64':
-                # the unsuffixed addons path carries the x86_64 payload
-                os.symlink('{}/initramfs/addons.cpio'.format(confdir),
-                    addonlink)
-            else:
-                # addons of another architecture would contain foreign
-                # binaries that break boot, so link to the (currently
-                # missing) target arch path rather than falling back
-                sys.stderr.write(
-                    'Warning: {0} does not exist, the profile will not be '
-                    'bootable until the confluent_osdeploy-{1} package is '
-                    'installed\n'.format(archaddon, packarch))
-                os.symlink(archaddon, addonlink)
-            indir = '{}/profiles/default'.format(confdir)
-            if os.path.exists(indir):
-                copy_tree(indir, outdir)
-                write_manifest(outdir, indir)
-            tryupdate = True
+        prettyname = oshandler.osname
+        with open(os.path.join(args.scratchdir, 'etc/os-release')) as osr:
+            osrdata = osr.read().split('\n')
+            for line in osrdata:
+                if line.startswith('PRETTY_NAME="'):
+                    prettyname = line.replace(
+                        'PRETTY_NAME=', '').replace('"', '')
+        label = '{0} ({1})'.format(prettyname, 'Diskless Boot')
+        with open(os.path.join(outdir, 'profile.yaml'), 'w') as profiley:
+            profiley.write('label: {0}\nkernelargs: quiet # confluent_imagemethod=untethered|uncompressed|tethered # tethered is default when unspecified to save on memory, untethered will use more ram, but will not have any ongoing runtime root fs dependency on the http servers, uncompressed is like untethered, but trades even more ram for less cpu.\n'.format(label))
+        oscat = oshandler.oscategory
+        confdir = '/opt/confluent/lib/osdeploy/{}-diskless'.format(oscat)
+        packarch = imgarch if imgarch else os.uname().machine
+        archaddon = '/opt/confluent/lib/osdeploy/{}-diskless/initramfs/{}/addons.cpio'.format(oscat, packarch)
+        addonlink = os.path.join(outdir, 'boot/initramfs/addons.cpio')
+        if os.path.exists(archaddon):
+            os.symlink(archaddon, addonlink)
+        elif packarch == 'x86_64':
+            # the unsuffixed addons path carries the x86_64 payload
+            os.symlink('{}/initramfs/addons.cpio'.format(confdir),
+                addonlink)
+        else:
+            # addons of another architecture would contain foreign
+            # binaries that break boot, so link to the (currently
+            # missing) target arch path rather than falling back
+            sys.stderr.write(
+                'Warning: {0} does not exist, the profile will not be '
+                'bootable until the confluent_osdeploy-{1} package is '
+                'installed\n'.format(archaddon, packarch))
+            os.symlink(archaddon, addonlink)
+        indir = '{}/profiles/default'.format(confdir)
+        if os.path.exists(indir):
+            copy_tree(indir, outdir)
+            write_manifest(outdir, indir)
     try:
         pwd.getpwnam('confluent')
         subprocess.check_call(['chown', '-R', 'confluent', outdir])
         subprocess.check_call(['chown', '-R', 'confluent', privdir])
-        if tryupdate:
-            subprocess.check_call(['osdeploy', 'updateboot', profname])
+        subprocess.check_call(['osdeploy', 'updateboot', profname])
     except KeyError:
         pass
 
