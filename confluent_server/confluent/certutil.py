@@ -250,11 +250,13 @@ async def create_full_ca(certout):
                         continue
                     cfgfile.write(line.strip() + '\n')
                 cfgfile.write('\n[CACert]\nbasicConstraints = critical,CA:true\nkeyUsage = critical,keyCertSign,cRLSign\n[ca_confluent]\n')
-        await util.check_call(
-            'openssl', 'ecparam', '-name', 'secp384r1', '-genkey', '-out',
-            keyout)
-        await util.check_call(
-            'openssl', 'req', '-new', '-key', keyout, '-out', csrout, '-subj', subj)
+        if not os.path.exists(keyout):
+            await util.check_call(
+                'openssl', 'ecparam', '-name', 'secp384r1', '-genkey', '-out',
+                keyout)
+        if not os.path.exists(csrout):
+            await util.check_call(
+                'openssl', 'req', '-new', '-key', keyout, '-out', csrout, '-subj', subj)
         await util.check_call(
             'openssl', 'ca', '-config', newcfg, '-batch', '-selfsign',
             '-extensions', 'CACert', '-extfile', newcfg,
