@@ -82,6 +82,14 @@ class ServerSession(ipmisession.Session):
         self.sockaddr = clientaddr
         self.pendingpayloads = collections.deque([])
         self.pktqueue = collections.deque([])
+        # RAKP state, filled in by _got_rakp1/_got_rakp3.  Present from the
+        # start so a packet arriving out of order is dropped rather than
+        # raising AttributeError out of the BMC's event loop.
+        self.Rm = None
+        self.Rc = None
+        self.kuid = None
+        self.username = None
+        self.k1 = None        
         if clientaddr not in ipmisession.Session.bmc_handlers:
             ipmisession.Session.bmc_handlers[clientaddr] = {bmc.port: self}
         else:
@@ -108,6 +116,8 @@ class ServerSession(ipmisession.Session):
                                 retry=False)
 
     async def _got_rakp1(self, data):
+        if len(data) < 28:
+            return
         clienttag = data[0]
         self.Rm = data[8:24]
         self.rolem = data[24]
@@ -117,7 +127,11 @@ class ServerSession(ipmisession.Session):
             # ignore null username for now
             return
         self.username = bytes(data[28:])
-        password = self.authdata.get(self.username.decode('utf-8'))
+        try:
+            username = self.username.decode('utf-8')
+        except UnicodeDecodeError:
+            return  # cannot be a configured user
+        password = self.authdata.get(username)
         if password is None:
             # don't think about invalid usernames for now
             return
@@ -151,6 +165,8 @@ class ServerSession(ipmisession.Session):
         # respond correctly a TODO(jjohnson2), since Kg being used
         # yet incorrect is a scenario why rakp3 could be bad
         # even if rakp2 was good
+        if self.Rc is None or self.Rm is None or self.kuid is None or len(data) < 8:
+            return  # no RAKP1/RAKP2 exchange to complete
         RmRc = self.Rm + self.Rc
         self.sik = hmac.new(self.kg,
                             bytes(RmRc)
@@ -174,6 +190,7 @@ class ServerSession(ipmisession.Session):
             return
         self.localsid = struct.unpack('<I', self.managedsessionid)[0]
         self.ipmicallback = self.handle_client_request
+        self.bmc.pending_sessions.pop(self.sockaddr, None)  # authenticated
         await self._send_rakp4(clienttag, 0)
 
     async def handle_client_request(self, request):
@@ -266,6 +283,11 @@ class IpmiServer(object):
         self.mfgid = 0
         self.prodid = 0
         self.pktqueue = collections.deque([])
+        # Sessions that have not completed RAKP, oldest first.  Bounded so
+        # that unauthenticated Open Session Requests cannot grow memory
+        # without limit (each one used to be kept forever).
+        self.pending_sessions = collections.OrderedDict()
+        self.max_pending_sessions = 64
         if bmcuuid is None:
             self.uuid = uuid.uuid4()
         else:
@@ -313,7 +335,10 @@ class IpmiServer(object):
     async def process_pktqueue(self):
         while self.pktqueue:
             pkt = self.pktqueue.popleft()
-            await self.sessionless_data(pkt[0], pkt[1])
+            try:
+                await self.sessionless_data(pkt[0], pkt[1])
+            except Exception as e:
+                pass
 
     def send_cipher_suites(self, myaddr, mylun, clientaddr, clientlun,
                            clientseq, data, sockaddr):
@@ -336,6 +361,25 @@ class IpmiServer(object):
         pkt = header + ipmihdr + rq
         ipmisession._io_sendto(self.serversocket, pkt, sockaddr)
 
+    def _drop_excessive_pending_sessions(self, keep, sockaddr):
+        while len(self.pending_sessions) > keep:
+            addr = None
+            sess = None
+            for curraddr in self.pending_sessions:
+                # prioritize penalizing the IP that may be swamping the service
+                if curraddr[0] == sockaddr[0]:
+                    addr = curraddr
+                    break
+            if addr:
+                sess = self.pending_sessions.pop(addr)
+            else:  # peers are hopelessly diverse, penalize oldest
+                addr, sess = self.pending_sessions.popitem(last=False)
+            handlers = ipmisession.Session.bmc_handlers.get(addr, {})
+            if handlers.get(self.port) is sess:
+                handlers.pop(self.port, None)
+                if not handlers:
+                    ipmisession.Session.bmc_handlers.pop(addr, None)
+
     async def sessionless_data(self, data, sockaddr):
         """Examines unsolocited packet and decides appropriate action.
 
@@ -355,9 +399,10 @@ class IpmiServer(object):
             if payloadtype not in (0, 16):
                 return
             if payloadtype == 16:  # new session to handle conversation
-                newsession = ServerSession(self.authdata, self.kg, sockaddr,
-                                           self.serversocket, data[16:],
-                                           self.uuid, bmc=self)
+                self._drop_excessive_pending_sessions(self.max_pending_sessions - 1, sockaddr)
+                self.pending_sessions[sockaddr] = ServerSession(
+                    self.authdata, self.kg, sockaddr, self.serversocket,
+                    data[16:], self.uuid, bmc=self)
                 await newsession.send_open_session_response()
                 return
             # ditch two byte, because ipmi2 header is two
@@ -368,6 +413,8 @@ class IpmiServer(object):
         mylun = netfnlun & 0b11
         if netfn == 6:  # application request
             if data[19] == 0x38:  # cmd = get channel auth capabilities
+                if len(data) < 22:
+                    return
                 verchannel, level = struct.unpack('2B', bytes(data[20:22]))
                 version = verchannel & 0b10000000
                 if version != 0b10000000:
