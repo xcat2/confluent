@@ -2583,12 +2583,16 @@ def _import_root(args):
         # system, for example with the variant of another architecture.
         podman = ['podman']
         tmpstorage = None
+        tmprunroot = None
         if not image.startswith('containers-storage:'):
             mkdirp(os.path.dirname(args.scratchdir))
             tmpstorage = tempfile.mkdtemp(prefix='.imgutil-storage-', dir=os.path.dirname(args.scratchdir))
+            # podman before 5 refuses a runroot over 50 characters, so keep it short in /run
+            tmprunroot = tempfile.mkdtemp(prefix='imgutil-podman-',
+                                          dir='/run' if os.path.isdir('/run') else None)
             # vfs leaves no mounts behind that would keep it from being removed
             podman += ['--root', os.path.join(tmpstorage, 'root'), '--runroot',
-                       os.path.join(tmpstorage, 'run'), '--storage-driver', 'vfs']
+                       tmprunroot, '--storage-driver', 'vfs']
         createcmd = podman + ['create']
         if args.arch:
             # the matching variant of an image for several architectures
@@ -2629,6 +2633,8 @@ def _import_root(args):
         finally:
             if tmpstorage:
                 shutil.rmtree(tmpstorage, ignore_errors=True)
+            if tmprunroot:
+                shutil.rmtree(tmprunroot, ignore_errors=True)
     oshandler = fingerprint_host(args, args.scratchdir)
     if oshandler is None:
         sys.stderr.write('Unable to recognize the os of {0}\n'.format(args.source))
