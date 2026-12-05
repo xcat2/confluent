@@ -238,7 +238,7 @@ node = {
     'deployment.kernelargs': {
         'description': ('Additional kernel command line arguments to pass at '
                         'network boot, appended after the kernelargs of the '
-                        'profile. These arguments are not made '
+                        'profile and of its deployment features. These arguments are not made '
                         'persistent in the installed OS, except on SUSE 16, '
                         'whose installer keeps its own kernel arguments.'),
     },
