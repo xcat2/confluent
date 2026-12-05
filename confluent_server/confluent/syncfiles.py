@@ -20,6 +20,7 @@ import os
 import subprocess
 import shutil
 import tempfile
+import confluent.features as features
 import confluent.sshutil as sshutil
 import confluent.util as util
 import confluent.noderange as noderange
@@ -62,15 +63,12 @@ def get_entries(filename):
             yield ent
 
 class SyncList(object):
-    def __init__(self, filename, nodename, cfg):
-        self.replacemap = {}
-        self.appendmap = {}
-        self.appendoncemap = {}
-        self.mergemap = {}
-        self.optmap = {}
-        entries = get_entries(filename)
-        currmap = self.replacemap
-        for ent in entries:
+    # basedir resolves relative sources, as in the syncfiles of features
+    def __init__(self, filename, nodename, cfg, basedir=None):
+        self.filename = filename
+        self.entries = []
+        section = 'REPLACE'
+        for ent in get_entries(filename):
             try:
                 cmtidx = ent.index('#')
                 ent = ent[:cmtidx]
@@ -84,15 +82,9 @@ class SyncList(object):
             if not ent:
                 continue
             if ent[-1] == ':':
-                if ent == 'MERGE:':
-                    currmap = self.mergemap
-                elif ent == 'APPENDONCE:':
-                    currmap = self.appendoncemap
-                elif ent == 'REPLACE:':
-                    currmap = self.replacemap
-                else:
-                    raise Exception(
-                        'Section "{}" is not currently supported in syncfiles'.format(ent[:-1]))
+                section = ent[:-1]
+                if section not in ('REPLACE', 'MERGE', 'APPENDONCE'):
+                    raise Exception('Section "{}" is not currently supported in syncfiles'.format(ent[:-1]))
                 continue
             if '->' in ent:
                 k, v = ent.split('->')
@@ -121,6 +113,16 @@ class SyncList(object):
                     currparts.append(part)
                 k = ' '.join(kparts)
                 v = None
+            if basedir:
+                sources = []
+                for src in k.split():
+                    if not os.path.isabs(src):
+                        if v is None:
+                            raise Exception(
+                                'Relative source "{}" in {} needs "-> destination"'.format(src, filename))
+                        src = os.path.join(basedir, src)
+                    sources.append(src)
+                k = ' '.join(sources)
             entopts = {}
             if optparts:
                 if optparts[0][0] != '(' or optparts[-1][-1] != ')':
@@ -161,37 +163,82 @@ class SyncList(object):
                             optval['id'] = gid
                     if optval:
                         entopts[optname] = optval
-            currmap[k] = v
-            targ = v if v else k
-            for f in targ.split():
-                self.optmap[f] = entopts
+            self.entries.append((section, k, v, entopts))
 
 
-async def sync_list_to_node(sl, node, suffixes, peerip=None):
+def plan_syncfiles(res, nodename, cfg):
+    """Keep the profile and each feature's syncfiles in resolution order."""
+    sources = []
+    if res.profile:
+        sources.append((os.path.join(features.PROFILEDIR, res.profile, 'syncfiles'), None))
+    for name, _ in res.active:
+        featdir = os.path.join(features.PRIVATEDIR, name)
+        sources.append((os.path.join(featdir, 'syncfiles'), os.path.join(featdir, 'files')))
+    lists = []
+    for filename, basedir in sources:
+        if not os.path.exists(filename):
+            continue
+        try:
+            lists.append(SyncList(filename, nodename, cfg, basedir))
+        except Exception as e:
+            if basedir is None:  # the profile, as before features
+                raise
+            raise features.FeatureError('{}: {}'.format(filename, e))
+    return lists
+
+
+def stage_lists(lists, targdir, suffixes, correctionlist):
+    options = {}
+    seen = {}
+    combined = set()
+    for sl in lists:
+        for section, entry, dst, opts in sl.entries:
+            root = targdir
+            if section != 'REPLACE':
+                if section.lower() not in suffixes:
+                    continue
+                root = os.path.join(targdir, suffixes[section.lower()].lstrip('/'))
+            for source, target, fileopts in expand_entry(entry, dst, opts):
+                # Only a replacement discards earlier options. A repeated
+                # merge or append can override options without adding data.
+                if fileopts:
+                    options[target] = fileopts
+                elif section == 'REPLACE':
+                    options.pop(target, None)
+                dest = os.path.join(root, target.lstrip('/'))
+                if os.path.isdir(source):
+                    mkdirp(dest)
+                    correctionlist.append((source, dest, os.stat(source)))
+                    continue
+                if len(lists) > 1:
+                    # Preserve existing combinations within a single list.
+                    # Check all of its sections when a later list overlaps.
+                    previous = seen.setdefault(target, {})
+                    for (mode, oldsrc), origin in previous.items():
+                        if origin == sl.filename:
+                            continue
+                        if mode != section or (mode == 'APPENDONCE' and oldsrc != source):
+                            raise features.FeatureError(
+                                '{}: conflicting {} in {} and {} in {}'.format(
+                                    target, mode, origin, section, sl.filename))
+                    # A repeated entry must not hide an earlier list's section.
+                    key = (section, source if section == 'APPENDONCE' else None)
+                    previous.setdefault(key, sl.filename)
+                if section != 'REPLACE':
+                    key = (section, source, target)
+                    if key in combined:
+                        continue
+                    combined.add(key)
+                stage_file(source, dest, section != 'REPLACE')
+    return options
+
+
+async def sync_list_to_node(lists, node, suffixes, peerip=None):
     targdir = tempfile.mkdtemp('.syncto{}'.format(node))
     output = ''
     correctionlist = []
     try:
-        for ent in sl.replacemap:
-            stage_ent(sl.replacemap, ent, targdir, correctionlist=correctionlist)
-        if 'append' in suffixes:
-            while suffixes['append'] and suffixes['append'][0] == '/':
-                suffixes['append'] = suffixes['append'][1:]
-            for ent in sl.appendmap:
-                stage_ent(sl.appendmap, ent,
-                          os.path.join(targdir, suffixes['append']), correctionlist=correctionlist)
-        if 'merge' in suffixes:
-            while suffixes['merge'] and suffixes['merge'][0] == '/':
-                suffixes['merge'] = suffixes['merge'][1:]
-            for ent in sl.mergemap:
-                stage_ent(sl.mergemap, ent,
-                          os.path.join(targdir, suffixes['merge']), True, correctionlist=correctionlist)
-        if 'appendonce' in suffixes:
-            while suffixes['appendonce'] and suffixes['appendonce'][0] == '/':
-                suffixes['appendonce'] = suffixes['appendonce'][1:]
-            for ent in sl.appendoncemap:
-                stage_ent(sl.appendoncemap, ent,
-                          os.path.join(targdir, suffixes['appendonce']), True, correctionlist=correctionlist)
+        options = stage_lists(lists, targdir, suffixes, correctionlist)
         # Correct each directory once: utime after chown needs CAP_FOWNER
         corrections = {}
         for source, destination, srcstat in correctionlist:
@@ -257,13 +304,13 @@ async def sync_list_to_node(sl, node, suffixes, peerip=None):
     if not isinstance(output, str):
         output = output.decode('utf8')
     retval = {
-        'options': sl.optmap,
+        'options': options,
         'output': output,
     }
     return retval # need dictionary with output and options
 
-def stage_ent(currmap, ent, targdir, appendexist=False, correctionlist=None):
-    dst = currmap[ent]
+def expand_entry(ent, dst, opts):
+    """Yield source, absolute node destination and options for each path."""
     everyfent = []
     allfents = ent.split()
     for tmpent in allfents:
@@ -273,59 +320,52 @@ def stage_ent(currmap, ent, targdir, appendexist=False, correctionlist=None):
         everyfent.extend(fents)
     if not everyfent:
         raise Exception('No matching files for "{}"'.format(ent))
-    if dst is None:  # this is to indicate source and destination as one
-        dst = os.path.dirname(everyfent[0]) + '/'
-    while dst and dst[0] == '/':
-        dst = dst[1:]
-    if len(everyfent) > 1 and dst[-1] != '/':
+    if dst is not None and len(everyfent) > 1 and not dst.endswith('/'):
         raise Exception(
             'Multiple files match {}, {} needs a trailing slash to indicate a directory'.format(ent, dst))
-    fulltarg = os.path.join(targdir, dst)
-    for targ in everyfent:
-        mkpathorlink(targ, fulltarg, appendexist, correctionlist)
+    for source in everyfent:
+        # Without an arrow each match keeps its own path, including directories.
+        target = source if dst is None else dst
+        if dst is not None and dst.endswith('/') and not os.path.isdir(source):
+            target = os.path.join(dst, os.path.basename(source))
+        target = os.path.normpath('/' + target.lstrip('/'))
+        yield from expand_tree(source, target, opts)
 
-def mkpathorlink(source, destination, appendexist=False, correctionlist=None):
+
+def expand_tree(source, target, opts):
+    yield source, target, opts
     if os.path.isdir(source):
-        mkdirp(destination)
-        # Files are staged as symlinks, so rsync reads their attributes
-        # through to the real file, but a directory is staged as a directory
-        # and has to be given the source attributes to pass them along.
-        srcstat = os.stat(source)
-        if correctionlist is not None:
-            correctionlist.append((source, destination, srcstat))
-        for ent in os.listdir(source):
-            currsrc = os.path.join(source, ent)
-            currdst = os.path.join(destination, ent)
-            mkpathorlink(currsrc, currdst, appendexist, correctionlist)
+        # Options on a directory apply to the directory itself.
+        for child in os.listdir(source):
+            yield from expand_tree(os.path.join(source, child),
+                                   os.path.join(target, child), {})
+
+
+def stage_file(source, destination, appendexist):
+    mkdirp(os.path.dirname(destination))
+    if appendexist and os.path.exists(destination):
+        tmphdl, tmpnam = tempfile.mkstemp()
+        try:
+            shutil.copy(destination, tmpnam)
+        finally:
+            os.close(tmphdl)
+        os.remove(destination)
+        with open(destination, 'w') as realdest:
+            with open(tmpnam) as olddest:
+                realdest.write(olddest.read())
+            with open(source) as sourcedata:
+                realdest.write(sourcedata.read())
+        os.remove(tmpnam)
     else:
-        if destination[-1] == '/':
-            mkdirp(destination)
-            destination = os.path.join(destination, os.path.basename(source))
-        else:
-            mkdirp(os.path.dirname(destination))
-        if appendexist and os.path.exists(destination):
-            tmphdl, tmpnam = tempfile.mkstemp()
-            try:
-                shutil.copy(destination, tmpnam)
-            finally:
-                os.close(tmphdl)
+        if os.path.islink(destination):
             os.remove(destination)
-            with open(destination, 'w') as realdest:
-                with open(tmpnam) as olddest:
-                    realdest.write(olddest.read())
-                with open(source) as sourcedata:
-                    realdest.write(sourcedata.read())
-            os.remove(tmpnam)
-        else:
-            if os.path.islink(destination):
-                os.remove(destination)
-            os.symlink(source, destination)
+        os.symlink(source, destination)
 
 
 syncrunners = {}
 cleaner = None
 
-def start_syncfiles(nodename, cfg, suffixes, principals=[]):
+def start_syncfiles(nodename, cfg, suffixes, principals, res):
     global cleaner
     peerip = None
     if 'myips' in suffixes:
@@ -348,11 +388,13 @@ def start_syncfiles(nodename, cfg, suffixes, principals=[]):
         'deployment.profile', {}).get('value', '')
     if not profile:
         raise Exception('Cannot perform syncfiles without profile assigned')
-    synclist = '/var/lib/confluent/public/os/{}/syncfiles'.format(profile)
-    if not os.path.exists(synclist):
+    try:
+        lists = plan_syncfiles(res, nodename, cfg)
+    except features.FeatureError as e:
+        return fail_syncfiles(nodename, str(e))
+    if not lists:
         return 200, 'OK', 'No synclist'  # not running
-    sl = SyncList(synclist, nodename, cfg)
-    if not (sl.appendmap or sl.mergemap or sl.replacemap or sl.appendoncemap):
+    if not any(sl.entries for sl in lists):
         return 200, 'OK', 'Empty synclist'  # the synclist has no actual entries
     if not shutil.which('rsync'):
         return 500, 'Error', (
@@ -368,10 +410,21 @@ def start_syncfiles(nodename, cfg, suffixes, principals=[]):
         else:
             return 503, 'Synchronization already in progress', 'Synchronization already in progress for {}'.format(nodename)
     syncrunners[nodename] = tasks.spawn(
-        sync_list_to_node(sl, nodename, suffixes, peerip))
+        sync_list_to_node(lists, nodename, suffixes, peerip))
     if not cleaner:
         cleaner = tasks.spawn(cleanit())
     return 202,'Queued', 'Background synchronization initiated'  # backgrounded
+
+
+def fail_syncfiles(nodename, msg):
+    # Queue a failed result for the node to poll: syncfileclient, also that
+    # of older profiles, stops on it, while it retries a rejected request
+    if nodename in syncrunners and not syncrunners[nodename].done():
+        return 503, 'Synchronization already in progress', 'Synchronization already in progress for {}'.format(nodename)
+    failed = asyncio.get_event_loop().create_future()
+    failed.set_exception(Exception(msg))
+    syncrunners[nodename] = failed
+    return 202, 'Queued', 'Background synchronization initiated'
 
 
 async def cleanit():
