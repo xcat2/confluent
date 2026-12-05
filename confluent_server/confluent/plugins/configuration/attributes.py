@@ -15,6 +15,7 @@
 
 import ast
 import confluent.exceptions as exc
+import confluent.features as features
 import confluent.messages as msg
 import confluent.config.attributes as allattributes
 import confluent.config.configmanager as configmod
@@ -194,6 +195,7 @@ async def update_nodegroup(group, element, configmanager, inputdata):
         namemap[group] = inputdata.attribs['rename']
         await configmanager.rename_nodegroups(namemap)
         return yield_rename_resources(namemap, isnode=False)
+    features.check_attribute(inputdata.attribs)
     try:
         clearattribs = []
         for attrib in inputdata.attribs:
@@ -290,6 +292,7 @@ async def update_nodes(nodes, element, configmanager, inputdata):
     clearwarnbynode = {}
     for node in nodes:
         updatenode = inputdata.get_attributes(node, allattributes.node)
+        features.check_attribute(updatenode)
         if updatenode and 'deployment.lock' in updatenode:
             raise exc.InvalidArgumentException('Deployment lock must be manipulated by {node}/deployment/lock api')
         if updatenode and ('deployment.pendingprofile' in updatenode or 'deployment.apiarmed' in updatenode):
