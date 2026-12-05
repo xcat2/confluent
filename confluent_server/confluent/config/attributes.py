@@ -218,6 +218,16 @@ node = {
     'deployment.client_ip': {
         'description': ('Client IP used when most recently reporting state.')
     },
+    'deployment.features': {
+        'description': ('Comma-separated list of features applied after '
+                        'the features in profile.yaml. Setting this on a node '
+                        'replaces the entire inherited group list. For example, ib '
+                        'keeps the profile value or uses the feature default, '
+                        'ib=connected sets the value, and ib= explicitly '
+                        'selects an empty value if allowed. Features listed '
+                        'here are skipped if incompatible with the profile. '
+                        'Genesis profiles ignore features.'),
+    },
     'deployment.installedargs': {
         'description': ('Additional kernel command line arguments for the '
                         'installed OS, appended after the installedargs of '
