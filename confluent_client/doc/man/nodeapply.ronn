@@ -22,7 +22,8 @@ rerunning syncfiles, and executing specified postscripts.
   the current section, and the section in effect before the include is restored after it.
   
 * `-P SCRIPTS`, `--scripts=SCRIPTS`
-  Re-run specified scripts, with full path under scripts specified, e.g. post.d/scriptname,firstboot.d/otherscriptname
+  Re-run specified scripts, with full path under scripts specified, e.g. post.d/scriptname,firstboot.d/otherscriptname.
+  A feature script is given by its path under /confluent-public/, e.g. features/ib/scripts/post.d/30-ib.sh
  
 * `-c COUNT`, `-f COUNT`, `--count=COUNT`
   Specify the maximum number of instances to run concurrently

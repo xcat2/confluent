@@ -43,6 +43,9 @@ tar
 %include /tmp/addonpackages
 %end
 
+# From feature pre.d scripts, before kickstart.custom can override them
+%include /tmp/kickstart.features
+
 # A kickstart.custom file is provided to enable easily adding
 # kickstart content without modifying the stock file.
 # While the stock file may be safely modified, using the .custom
@@ -51,6 +54,7 @@ tar
 %include /tmp/kickstart.custom
 
 %pre
+touch /tmp/kickstart.features
 confluent_profile=$(grep ^profile: /etc/confluent/confluent.deploycfg |awk '{print $2}')
 confluent_mgr=$(grep ^deploy_server: /etc/confluent/confluent.deploycfg |awk '{print $2}')
 curl -f https://$confluent_mgr/confluent-public/os/$confluent_profile/scripts/pre.sh > /tmp/preinst.sh
