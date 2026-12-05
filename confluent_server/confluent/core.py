@@ -888,6 +888,7 @@ async def create_group(inputdata, configmanager):
         attribmap = {groupname: inputdata}
     except KeyError:
         raise exc.InvalidArgumentException()
+    features.check_attribute(inputdata)
     try:
         await configmanager.add_group_attributes(attribmap, checkconflict=True)
     except ValueError as e:
@@ -904,6 +905,7 @@ async def create_node(inputdata, configmanager):
         attribmap = {nodename: inputdata}
     except KeyError:
         raise exc.InvalidArgumentException('name not specified')
+    features.check_attribute(inputdata)
     try:
         await configmanager.add_node_attributes(attribmap, checkconflict=True)
     except ValueError as e:
@@ -920,6 +922,7 @@ async def create_noderange(inputdata, configmanager):
             attribmap[node] = inputdata
     except KeyError:
         raise exc.InvalidArgumentException('name not specified')
+    features.check_attribute(inputdata)
     try:
         await configmanager.add_node_attributes(attribmap, checkconflict=True)
     except ValueError as e:

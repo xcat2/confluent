@@ -15,6 +15,9 @@ that requires the BMC (e.g. setting the next boot device and rebooting the syste
 **nodedeploy** only supports `-n` style deployment flows. Without options it shows the current
 deployment status.
 
+The deployment features of each node are checked against the profile first. If any node
+fails the check, nothing is deployed.
+
 ## OPTIONS
 
 * `-c`, `--clear`:
