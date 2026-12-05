@@ -7,7 +7,10 @@ osdeploy(8) --- Configure general OS deployment facilities of confluent
 `osdeploy export <profile> <filename>`
 `osdeploy updateboot <profile>`  
 `osdeploy rebase <profile>`  
-`osdeploy initialize [-h] [-g] [-u] [-s] [-k] [-t] [-p] [-i] [-l] [-a] [-r]`
+`osdeploy initialize [-h] [-g] [-u] [-s] [-k] [-t] [-p] [-i] [-l] [-a] [-r]`  
+`osdeploy features [list]`  
+`osdeploy features show <name>`  
+`osdeploy features create <name>`
 
 ## DESCRIPTION
 
@@ -23,3 +26,11 @@ Run `osdeploy initialize -h` for more detail on the options offered by `osdeploy
 Note that this will not include the targets of symbolic links that go outside of the public or private profile date.
 An export will include any sensitive data embedded in the image and the requisite private keys.  This is only intended for
 diskless and captured images.
+
+`features` manages deployment features under `/var/lib/confluent/public/features`
+and `/var/lib/confluent/private/features`. `features` or `features list` lists
+available features and their labels, and `features show <name>` shows the metadata
+and phases of one. `features create <name>` creates the public
+directory of a feature with a template `feature.yaml` and phase directories, and its
+private directory for secrets and syncfiles (requires root). To remove a feature,
+delete both directories. `osdeploy initialize` links missing stock features again.

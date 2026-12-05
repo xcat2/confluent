@@ -156,7 +156,7 @@ _confluent_osimage_completion()
 {
     _confluent_get_args
     if [ $NUMARGS == 2 ]; then
-        COMPREPLY=($(compgen -W "initialize export import importcheck updateboot rebase fetch" -- ${COMP_WORDS[COMP_CWORD]}))
+        COMPREPLY=($(compgen -W "initialize export import importcheck updateboot rebase fetch features" -- ${COMP_WORDS[COMP_CWORD]}))
         return
     elif [ ${CMPARGS[1]} == 'initialize' ]; then
         COMPREPLY=($(compgen -W "-h -a -g -u -s -k -t -p -i -l -r" -- ${COMP_WORDS[COMP_CWORD]}))
@@ -182,6 +182,19 @@ _confluent_osimage_completion()
         fi
         compopt -o  dirnames
         COMPREPLY=()
+        return
+    elif [ ${CMPARGS[1]} == 'features' ]; then
+        if [ $NUMARGS == 3 ]; then
+            COMPREPLY=($(compgen -W "list show create" -- "${COMP_WORDS[COMP_CWORD]}"))
+            return
+        elif [ $NUMARGS == 4 ]; then
+            case "${CMPARGS[2]}" in
+                show)
+                    COMPREPLY=($(compgen -W "$(for d in /var/lib/confluent/public/features/*/ /var/lib/confluent/private/features/*/; do [ -d "$d" ] && basename "$d"; done | sort -u)" -- "${COMP_WORDS[COMP_CWORD]}"))
+                    ;;
+            esac
+            return
+        fi
         return
     fi
     

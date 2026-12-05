@@ -1,0 +1,11 @@
+label: SELinux
+description: SELinux mode of the installed or diskless system, a diskless image needs imgutil build --selinux for enforcing
+compatible: [el, el-diskless, suse16, suse16-diskless]
+default: enforcing
+choices: [enforcing, permissive, disable]
+kernelargs:
+  disable: selinux=0
+  permissive: enforcing=0
+installedargs:
+  disable: selinux=0
+  permissive: enforcing=0
