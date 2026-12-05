@@ -22,6 +22,7 @@ import os
 import re
 import yaml
 
+import confluent.exceptions as exc
 import confluent.util as util
 
 PUBLICDIR = '/var/lib/confluent/public/features'
@@ -481,6 +482,21 @@ def check_entries(text):
     except FeatureError as e:
         return [str(e)]
     return res.errors
+
+
+def check_attribute(attribs):
+    # A literal deployment.features written to a node or group is checked
+    # like validvalues, an expression ({'expression': ...} by now) resolves
+    # per node and is checked at deployment
+    value = attribs.get('deployment.features', None)
+    if isinstance(value, dict):
+        value = value.get('value', None)
+    if not isinstance(value, str) or not value:
+        return
+    problems = check_entries(value)
+    if problems:
+        raise exc.InvalidArgumentException(
+            'deployment.features: ' + '; '.join(problems))
 
 
 def has_kernelargs(cfg, node, profile, attribs=None):
