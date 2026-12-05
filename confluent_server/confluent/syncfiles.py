@@ -20,6 +20,7 @@ import os
 import subprocess
 import shutil
 import tempfile
+import confluent.features as features
 import confluent.sshutil as sshutil
 import confluent.util as util
 import confluent.noderange as noderange
@@ -62,7 +63,8 @@ def get_entries(filename):
             yield ent
 
 class SyncList(object):
-    def __init__(self, filename, nodename, cfg):
+    # basedir resolves relative sources, as in the syncfiles of features
+    def __init__(self, filename, nodename, cfg, basedir=None):
         self.replacemap = {}
         self.appendmap = {}
         self.appendoncemap = {}
@@ -121,6 +123,16 @@ class SyncList(object):
                     currparts.append(part)
                 k = ' '.join(kparts)
                 v = None
+            if basedir:
+                sources = []
+                for src in k.split():
+                    if not os.path.isabs(src):
+                        if v is None:
+                            raise Exception(
+                                'Relative source "{}" in {} needs "-> destination"'.format(src, filename))
+                        src = os.path.join(basedir, src)
+                    sources.append(src)
+                k = ' '.join(sources)
             entopts = {}
             if optparts:
                 if optparts[0][0] != '(' or optparts[-1][-1] != ')':
@@ -165,6 +177,48 @@ class SyncList(object):
             targ = v if v else k
             for f in targ.split():
                 self.optmap[f] = entopts
+
+
+def plan_syncfiles(res, nodename, cfg):
+    """SyncList of the profile, then of each active feature
+
+    Returns None if none of them has syncfiles. The lists are concatenated
+    in order, so a later REPLACE of the same file wins as it is staged
+    last. Raises FeatureError for invalid syncfiles of a feature.
+    """
+    # relative sources of a feature are below its files/, the profile keeps
+    # absolute paths
+    sources = []
+    if res.profile:
+        sources.append((os.path.join(features.PROFILEDIR, res.profile, 'syncfiles'), None))
+    for name, _ in res.active:
+        featdir = os.path.join(features.PRIVATEDIR, name)
+        sources.append((os.path.join(featdir, 'syncfiles'), os.path.join(featdir, 'files')))
+    merged = None
+    for filename, basedir in sources:
+        if not os.path.exists(filename):
+            continue
+        try:
+            sl = SyncList(filename, nodename, cfg, basedir)
+        except Exception as e:
+            if basedir is None:  # the profile, as before features
+                raise
+            raise features.FeatureError('{}: {}'.format(filename, e))
+        if merged is None:
+            merged = sl
+            continue
+        for mapname in ('replacemap', 'appendmap', 'mergemap', 'appendoncemap'):
+            currmap = getattr(merged, mapname)
+            for k, v in getattr(sl, mapname).items():
+                # the same source to another destination, stage_ent
+                # ignores the trailing space that keeps them apart
+                while k in currmap and currmap[k] != v:
+                    k += ' '
+                # a repeated entry moves to the end, so it is staged last
+                currmap.pop(k, None)
+                currmap[k] = v
+        merged.optmap.update(sl.optmap)
+    return merged
 
 
 async def sync_list_to_node(sl, node, suffixes, peerip=None):
@@ -320,7 +374,7 @@ def mkpathorlink(source, destination, appendexist=False, correctionlist=None):
 syncrunners = {}
 cleaner = None
 
-def start_syncfiles(nodename, cfg, suffixes, principals=[]):
+def start_syncfiles(nodename, cfg, suffixes, principals, res):
     global cleaner
     peerip = None
     if 'myips' in suffixes:
@@ -343,10 +397,12 @@ def start_syncfiles(nodename, cfg, suffixes, principals=[]):
         'deployment.profile', {}).get('value', '')
     if not profile:
         raise Exception('Cannot perform syncfiles without profile assigned')
-    synclist = '/var/lib/confluent/public/os/{}/syncfiles'.format(profile)
-    if not os.path.exists(synclist):
+    try:
+        sl = plan_syncfiles(res, nodename, cfg)
+    except features.FeatureError as e:
+        return fail_syncfiles(nodename, str(e))
+    if sl is None:
         return 200, 'OK', 'No synclist'  # not running
-    sl = SyncList(synclist, nodename, cfg)
     if not (sl.appendmap or sl.mergemap or sl.replacemap or sl.appendoncemap):
         return 200, 'OK', 'Empty synclist'  # the synclist has no actual entries
     if not shutil.which('rsync'):
@@ -367,6 +423,17 @@ def start_syncfiles(nodename, cfg, suffixes, principals=[]):
     if not cleaner:
         cleaner = tasks.spawn(cleanit())
     return 202,'Queued', 'Background synchronization initiated'  # backgrounded
+
+
+def fail_syncfiles(nodename, msg):
+    # Queue a failed result for the node to poll: syncfileclient, also that
+    # of older profiles, stops on it, while it retries a rejected request
+    if nodename in syncrunners and not syncrunners[nodename].done():
+        return 503, 'Synchronization already in progress', 'Synchronization already in progress for {}'.format(nodename)
+    failed = asyncio.get_event_loop().create_future()
+    failed.set_exception(Exception(msg))
+    syncrunners[nodename] = failed
+    return 202, 'Queued', 'Background synchronization initiated'
 
 
 async def cleanit():

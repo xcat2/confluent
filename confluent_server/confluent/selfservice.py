@@ -3,6 +3,9 @@ import confluent.runansible as runansible
 import confluent.syncfiles as syncfiles
 import confluent.config.configmanager as configmanager
 import confluent.collective.manager as collective
+import confluent.exceptions as exc
+import confluent.features as features
+import confluent.log as log
 import confluent.netutil as netutil
 import confluent.noderange as noderange
 import confluent.sshutil as sshutil
@@ -67,6 +70,28 @@ def listdump(input):
     for entry in input:
         retval += '- ' + entry + '\n'
     return retval.encode()
+
+
+async def resolve_features(cfg, nodename, attribs=None):
+    # Return the resolution and an error message if features are broken.
+    # The requests for scripts, syncfiles and plays then fail and the node
+    # goes on without them. The log says why, and so does state_detail of a
+    # deploying node (pending until staged, then staged for firstboot).
+    res = features.resolve(cfg, nodename, attribs=attribs)
+    if not res.errors:
+        return res, None
+    msg = 'Feature errors: ' + '; '.join(res.errors)
+    log.log({'error': '{0}: {1}'.format(nodename, msg)})
+    deploying = cfg.get_node_attributes(
+        nodename, ('deployment.pendingprofile', 'deployment.stagedprofile'))
+    deploying = deploying.get(nodename, {})
+    if not (deploying.get('deployment.pendingprofile', {}).get('value') or
+            deploying.get('deployment.stagedprofile', {}).get('value')):
+        return res, msg
+    await cfg.set_node_attributes({nodename: {
+        'deployment.state_detail': msg,
+        'deployment.state_last_updated': datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()}})
+    return res, msg
 
 
 def principals_to_san(principals):
@@ -321,9 +346,12 @@ async def handle_request(req, make_response, mimetype):
             'value', None)
         if ncfg['encryptboot'] in ('', 'none'):
             ncfg['encryptboot'] = None
-        # one line of arguments, the installers read it with grep
-        installedargs = ' '.join(str(deployinfo.get(
-            'deployment.installedargs', {}).get('value', None) or '').split())
+        # the node adds profile.yaml installedargs, one line as installers grep.
+        # Broken features add none, their scripts and syncfiles fail instead.
+        fres, err = await resolve_features(cfg, nodename, deployinfo)
+        featureargs = '' if err else fres.args('installedargs')
+        installedargs = ' '.join((featureargs + ' ' + str(deployinfo.get(
+            'deployment.installedargs', {}).get('value', None) or '')).split())
         if installedargs:
             ncfg['installedargs'] = installedargs
         ncfg['profile'] = profile
@@ -569,19 +597,13 @@ async def handle_request(req, make_response, mimetype):
         return await make_response(mimetype, 200, 'OK', body='OK')
     elif reqpath.startswith('/self/remoteconfig/') and 'POST' == operation:
         scriptcat = reqpath.replace('/self/remoteconfig/', '')
-        playlist = []
-        for privacy in ('public', 'private'):
-            slist, profile = get_scriptlist(
-                scriptcat, cfg, nodename,
-                '/var/lib/confluent/{0}/os/{{0}}/ansible/{{1}}'.format(privacy))
-            dirname = '/var/lib/confluent/{2}/os/{0}/ansible/{1}/'.format(
-                profile, scriptcat, privacy)
-            if not os.path.isdir(dirname):
-                dirname = '/var/lib/confluent/{2}/os/{0}/ansible/{1}.d/'.format(
-                    profile, scriptcat, privacy)
-            for filename in slist:
-                if filename.endswith('.yaml') or filename.endswith('.yml'):
-                    playlist.append(os.path.join(dirname, filename))
+        fres, err = await resolve_features(cfg, nodename)
+        if err:
+            return await make_response(mimetype, 400, 'Bad Request', body=err)
+        try:
+            playlist = list_ansible_scripts(cfg, nodename, scriptcat, fres)
+        except exc.InvalidArgumentException as e:
+            return await make_response(mimetype, 400, 'Bad Request', body=str(e))
         if playlist:
             await runansible.run_playbooks(playlist, [nodename], cfg)
             return await make_response(mimetype, 202, 'Queued', body='Queued')
@@ -589,11 +611,15 @@ async def handle_request(req, make_response, mimetype):
             return await make_response(mimetype, 200, 'OK', body='OK')
     elif reqpath.startswith('/self/remotesyncfiles'):
         if 'POST' == operation:
+            fres, err = await resolve_features(cfg, nodename)
+            if err:
+                result = syncfiles.fail_syncfiles(nodename, err)
+                return await make_response(mimetype, result[0], result[1], body=result[2])
             pals = await get_extra_names(nodename, cfg, myip, preferadjacent=True, addlocalhost=False)
             if clientip in pals:
                 pals = [clientip]
             result = syncfiles.start_syncfiles(
-                nodename, cfg, json.loads(reqbody), pals)
+                nodename, cfg, json.loads(reqbody), pals, fres)
             return await make_response(mimetype, result[0], result[1], body=result[2])
         if 'GET' == operation:
             statcode, status, output = syncfiles.get_syncresult(nodename)
@@ -608,6 +634,28 @@ async def handle_request(req, make_response, mimetype):
             del runansible.running_status[nodename]
         await mrsp.write(rst.dump_text().encode('utf8'))
         return mrsp
+    elif reqpath.startswith('/self/scripts/'):
+        scriptcat = reqpath.replace('/self/scripts/', '')
+        fres, err = await resolve_features(cfg, nodename)
+        if err:
+            return await make_response(mimetype, 400, 'Bad Request', body=err)
+        try:
+            slist = features.script_plan(fres, scriptcat)
+        except features.FeatureError as e:
+            return await make_response(mimetype, 400, 'Bad Request', body=str(e))
+        if not slist:
+            return await make_response(mimetype, 200, 'OK')
+        mrsp = await make_response(retype, 200, 'OK')
+        if retype == 'application/yaml':
+            await mrsp.write(listdump(slist))
+        else:
+            await mrsp.write(dumper(slist))
+        return mrsp
+    elif reqpath == '/self/features':
+        fres, err = await resolve_features(cfg, nodename)
+        if err:
+            return await make_response(mimetype, 400, 'Bad Request', body=err)
+        return await make_response(mimetype, 200, 'OK', body=dumper(fres.valuemap))
     elif reqpath.startswith('/self/scriptlist/'):
         scriptcat = reqpath.replace('/self/scriptlist/', '')
         slist, _ = get_scriptlist(
@@ -641,21 +689,17 @@ async def handle_request(req, make_response, mimetype):
         return await make_response(mimetype, 404, 'Not Found', body='Not found')
 
 
-def list_ansible_scripts(cfg, nodename, scriptcat):
-    playlist = []
-    for privacy in ('public', 'private'):
-        slist, profile = get_scriptlist(
-                scriptcat, cfg, nodename,
-                '/var/lib/confluent/{0}/os/{{0}}/ansible/{{1}}'.format(privacy))
-        dirname = '/var/lib/confluent/{2}/os/{0}/ansible/{1}/'.format(
-                profile, scriptcat, privacy)
-        if not os.path.isdir(dirname):
-            dirname = '/var/lib/confluent/{2}/os/{0}/ansible/{1}.d/'.format(
-                    profile, scriptcat, privacy)
-        for filename in slist:
-            if filename.endswith('.yaml') or filename.endswith('.yml'):
-                playlist.append(os.path.join(dirname, filename))
-    return playlist
+def list_ansible_scripts(cfg, nodename, scriptcat, res=None):
+    # profile and feature plays, for /self/remoteconfig and nodeapply -A
+    if res is None:
+        res = features.resolve(cfg, nodename)
+    if res.errors:
+        raise exc.InvalidArgumentException('{0}: Feature errors: {1}'.format(
+            nodename, '; '.join(res.errors)))
+    try:
+        return features.ansible_plan(res, scriptcat)
+    except features.FeatureError as e:
+        raise exc.InvalidArgumentException(str(e))
 
 def get_scriptlist(scriptcat, cfg, nodename, pathtemplate):
     if '..' in scriptcat:

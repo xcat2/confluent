@@ -16,6 +16,7 @@
 # limitations under the License.
 
 try:
+    import confluent.features as features
     import confluent.sshutil as sshutil
     import confluent.tasks as tasks
 except ImportError:
@@ -262,12 +263,16 @@ class PlayRunner(object):
 
 async def run_playbooks(playfiles, nodes, cfg=None):
     await sshutil.prep_ssh_key('/etc/confluent/ssh/automation')
+    # top level host variables of each node
     hostvars = {}
     conflicts = []
     if cfg is not None:
         for node in nodes:
-            hostvars[node], nodeconflicts = get_hostvars(cfg, node)
+            nodevars, nodeconflicts = get_hostvars(cfg, node)
             conflicts.extend(nodeconflicts)
+            hostvars[node] = {
+                'confluent': nodevars,
+                'confluent_features': features.resolve(cfg, node).valuemap}
     runner = PlayRunner(playfiles, nodes, hostvars)
     if conflicts:
         runner.results.append({
@@ -368,7 +373,9 @@ if __name__ == '__main__':
             anshost = invman.get_host(hostname)
             if anshost:
                 # attribute values are data, never templates
-                anshost.set_variable('confluent', wrap_var(hostvars[hostname]))
+                for varname in hostvars[hostname]:
+                    anshost.set_variable(
+                        varname, wrap_var(hostvars[hostname][varname]))
     varman = VariableManager(loader=loader, inventory=invman)
     if 'trusted_as_template' in inspect.signature(
             loader.load_from_file).parameters:
