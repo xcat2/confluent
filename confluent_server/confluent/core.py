@@ -228,7 +228,10 @@ async def handle_deployment(configmanager, inputdata, pathcomponents,
                     return
         elif len(pathcomponents) == 3:
             if operation == 'retrieve':
+                if not os.path.exists('/var/lib/confluent/public/os/{}/profile.yaml'.format(profname)):
+                    raise exc.NotFoundException('Profile not found')
                 yield msg.ChildCollection('info')
+                return
             if operation == 'update':
                 if 'updateboot' in inputdata:
                     await osimage.update_boot(profname)
