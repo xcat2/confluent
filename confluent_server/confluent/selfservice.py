@@ -682,7 +682,8 @@ def get_scriptlist(scriptcat, cfg, nodename, pathtemplate):
         target = target + '.d'
     try:
         slist = list(util.natural_sort(os.listdir(target)))
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
+        # a phase without scripts, any other error must not look like one
         pass
     return slist, profile
 
