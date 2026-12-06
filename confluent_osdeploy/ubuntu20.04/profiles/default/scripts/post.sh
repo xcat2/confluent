@@ -91,6 +91,9 @@ source /target/etc/confluent/functions
 run_remote_config post
 python3 /opt/confluent/bin/apiclient /confluent-api/self/updatestatus  -d 'status: staged'
 
+if mountpoint -q /target/sys/firmware/efi/efivars; then
+    umount /target/sys/firmware/efi/efivars
+fi
 umount /target/sys /target/dev /target/proc
 ) &
 subpid=$!

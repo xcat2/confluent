@@ -61,7 +61,7 @@ cp /custom-installation/confluent/bin/apiclient /target/opt/confluent/bin
 mount -o bind /dev /target/dev
 mount -o bind /proc /target/proc
 mount -o bind /sys /target/sys
-mount -o bind /run /target/run
+mount -o bind /run /target/run && mount --make-private /target/run
 mount -o bind /sys/firmware/efi/efivars /target/sys/firmware/efi/efivars
 if [ 1 = $updategrub ]; then
     chroot /target update-grub
@@ -124,6 +124,9 @@ fi
 python3 /opt/confluent/bin/apiclient /confluent-api/self/updatestatus  -d 'status: staged'
 
 
+if mountpoint -q /target/sys/firmware/efi/efivars; then
+    umount /target/sys/firmware/efi/efivars
+fi
 umount /target/sys /target/dev /target/proc /target/run
 ) &
 subpid=$!
