@@ -106,10 +106,12 @@ def main(args):
     c = client.Command()
     c.stop_if_noderange_over(args.noderange, args.maxnodes)
     errnodes = set([])
+    allnodes = []
     for rsp in c.read('/noderange/{0}/nodes/'.format(args.noderange)):
         if 'error' in rsp:
             sys.stderr.write(rsp['error'] + '\n')
             sys.exit(1)
+        allnodes.append(rsp['item']['href'][:-1])
     profilebynode = {}
     if args.clear:
         cleararm(args.noderange, c)
@@ -136,6 +138,12 @@ def main(args):
     if args.profile and profilebynode:
         sys.stderr.write('The -r/--redeploy option cannot be used with a profile, it redeploys the current or pending profile\n')
         return 1
+    skipped = [node for node in allnodes if node not in profilebynode]
+    if args.redeploy and not args.clear and not args.profile and skipped:
+        sys.stderr.write('No current or pending profile to redeploy, skipping: {0}\n'.format(','.join(sortutil.natural_sort(skipped))))
+        if profilebynode:
+            # name the nodes, as an exclusion would apply before any pagination
+            args.noderange = ','.join(sortutil.natural_sort(profilebynode))
     if args.profile or profilebynode:
         lockednodes = []
         for lockinfo in c.read('/noderange/{0}/deployment/lock'.format(args.noderange)):
