@@ -183,7 +183,7 @@ def run():
                         r.close()
                         if desc['type'] == 'stdout':
                             if idxbynode[node] < len(cmdstorun):
-                                cmdv =  ['ssh', sshnode] + cmdvbase + cmdstorun[idxbynode[node]]
+                                cmdv = ['ssh', node] + cmdvbase + cmdstorun[idxbynode[node]]
                                 idxbynode[node] += 1
                                 run_cmdv(node, cmdv, all, poller, pipedesc)
                             elif pendingexecs:
