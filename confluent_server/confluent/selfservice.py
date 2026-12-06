@@ -209,7 +209,7 @@ async def handle_request(req, make_response, mimetype):
     else:
         return await make_response(mimetype, 406, 'Not supported', body='Unsupported content type in ACCEPT: ' + retype)
     operation = req.method
-    if operation not in ('HEAD', 'GET') and req.content_length > 0:
+    if operation not in ('HEAD', 'GET') and (req.content_length or 0) > 0:
         reqbody = await req.read()
     if reqpath == '/self/register_discovered':
         rb = json.loads(reqbody)
