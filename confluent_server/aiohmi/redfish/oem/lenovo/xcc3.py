@@ -1182,7 +1182,10 @@ class OEMHandler(generic.OEMHandler):
         fwlist = copy.deepcopy(fwlist.get('Members', []))
         self._fwnamemap = {}
         for redres in fwlist:
-            fwurl = redres['@odata.id']
+            fwurl = redres.get('@odata.id')
+            if not fwurl:
+                # malformed entry
+                continue
             res = (redres, fwurl)
             if fwurl.startswith('/redfish/v1/UpdateService/FirmwareInventory/Bundle.'):
                 continue  # skip Bundle information for now
