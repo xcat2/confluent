@@ -192,8 +192,11 @@ async def sync_list_to_node(sl, node, suffixes, peerip=None):
             for ent in sl.appendoncemap:
                 stage_ent(sl.appendoncemap, ent,
                           os.path.join(targdir, suffixes['appendonce']), True, correctionlist=correctionlist)
-        for correction in correctionlist:
-            source, destination, srcstat = correction
+        # Correct each directory once: utime after chown needs CAP_FOWNER
+        corrections = {}
+        for source, destination, srcstat in correctionlist:
+            corrections[os.path.normpath(destination)] = (source, srcstat)
+        for destination, (source, srcstat) in corrections.items():
             shutil.copystat(source, destination)
             try:
                 os.chown(destination, srcstat.st_uid, srcstat.st_gid)
