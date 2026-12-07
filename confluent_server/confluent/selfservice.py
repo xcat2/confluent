@@ -211,7 +211,7 @@ async def handle_request(req, make_response, mimetype):
     else:
         return await make_response(mimetype, 406, 'Not supported', body='Unsupported content type in ACCEPT: ' + retype)
     operation = req.method
-    if operation not in ('HEAD', 'GET') and req.content_length > 0:
+    if operation not in ('HEAD', 'GET') and (req.content_length or 0) > 0:
         reqbody = await req.read()
     if reqpath == '/self/register_discovered':
         rb = json.loads(reqbody)
@@ -682,7 +682,8 @@ def get_scriptlist(scriptcat, cfg, nodename, pathtemplate):
         target = target + '.d'
     try:
         slist = list(util.natural_sort(os.listdir(target)))
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
+        # a phase without scripts, any other error must not look like one
         pass
     return slist, profile
 
