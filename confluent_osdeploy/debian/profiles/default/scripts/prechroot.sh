@@ -4,7 +4,7 @@ mount -o bind /dev /target/dev
 mount -o bind /dev/pts /target/dev/pts
 mount -o bind /proc /target/proc
 mount -o bind /dev/pts /target/dev/pts
-mount -o bind /run /target/run
+mount -o bind /run /target/run && mount --make-private /target/run
 cp -a /etc/confluent /target/etc/confluent
 cp -a /opt/confluent /target/opt/confluent
 mv /tmp/post.sh /target/tmp/

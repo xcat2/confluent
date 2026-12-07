@@ -281,6 +281,30 @@ function _confluent_nodediscover_complete
     end
 end
 
+function _confluent_nodestorage_complete
+    set -l args (_confluent_prior_args)
+    set -l count (_confluent_arg_count)
+    if test $count -eq 3
+        printf '%s\n' show create delete diskset
+    else if test $count -lt 3
+        _confluent_nr_complete
+    else if test $count -eq 5; and test (count $args) -ge 3; and test "$args[3]" = diskset
+        printf '%s\n' hotspare jbod unconfigured
+    end
+end
+
+function _confluent_confluentdbutil_complete
+    set -l args (_confluent_prior_args)
+    set -l count (_confluent_arg_count)
+    if test $count -eq 2
+        printf '%s\n' dump restore merge showattrib
+    else if test $count -eq 3; and test "$args[2]" = showattrib
+        _confluent_nn_complete
+    else if test $count -eq 3; and contains -- "$args[2]" dump restore merge
+        _confluent_directory_complete
+    end
+end
+
 complete -c nodeidentify -f -a '(_confluent_node_options "on,off,blink -h")'
 complete -c nodeboot -f -a '(_confluent_node_options "default,cd,network,setup,hd,floppy,usb -h -b -p")'
 complete -c nodesetboot -f -a '(_confluent_node_options "default,cd,network,setup,hd,floppy,usb -h -b -p")'
@@ -295,19 +319,28 @@ complete -c nodeconfig -f -a '(_confluent_nr_complete)'
 complete -c nodeeventlog -f -a '(_confluent_nr_complete)'
 complete -c nodehealth -f -a '(_confluent_nr_complete)'
 complete -c nodeinventory -f -a '(_confluent_nr_complete)'
+complete -c nodebmcpassword -f -a '(_confluent_nr_complete)'
+complete -c nodeping -f -a '(_confluent_nr_complete)'
 complete -c noderemove -f -a '(_confluent_nr_complete)'
+complete -c noderename -f -a '(_confluent_nr_complete)'
 complete -c nodereseat -f -a '(_confluent_nr_complete)'
 complete -c nodesensors -f -a '(_confluent_nr_complete)'
+complete -c confluent2ansible -f -a '(_confluent_nr_complete)'
+complete -c confluent2hosts -f -a '(_confluent_nr_complete)'
 complete -c nodegroupremove -f -a '(_confluent_ng_complete)'
+complete -c nodegrouprename -f -a '(_confluent_ng_complete)'
 complete -c nodeconsole -f -a '(_confluent_nodeconsole_complete)'
 complete -c nodemedia -f -a '(_confluent_nodemedia_complete)'
 complete -c nodefirmware -f -a '(_confluent_nodefirmware_complete)'
 complete -c osdeploy -f -a '(_confluent_osdeploy_complete)'
 complete -c imgutil -f -a '(_confluent_imgutil_complete)'
 complete -c nodedeploy -f -a '(_confluent_nodedeploy_complete)'
+complete -c nodeapply -f -a '(_confluent_nr_complete)'
 complete -c noderun -f -a '(_confluent_nodeshell_complete)'
 complete -c nodeshell -f -a '(_confluent_nodeshell_complete)'
 complete -c nodelicense -f -a '(_confluent_nodelicense_complete)'
 complete -c nodesupport -f -a '(_confluent_nodesupport_complete)'
 complete -c nodecertutil -f -a '(_confluent_nodecertutil_complete)'
 complete -c nodediscover -f -a '(_confluent_nodediscover_complete)'
+complete -c nodestorage -f -a '(_confluent_nodestorage_complete)'
+complete -c confluentdbutil -f -a '(_confluent_confluentdbutil_complete)'

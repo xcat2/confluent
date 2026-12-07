@@ -293,6 +293,39 @@ _confluent_nodesupport_completion()
     fi
 }
 
+_confluent_nodestorage_completion()
+{
+    _confluent_get_args
+    if [ $NUMARGS == 3 ]; then
+        COMPREPLY=($(compgen -W "show create delete diskset" -- "${COMP_WORDS[COMP_CWORD]}"))
+        return;
+    fi
+    if [ $NUMARGS == 5 ] && [ "${CMPARGS[2]}" == 'diskset' ]; then
+        COMPREPLY=($(compgen -W "hotspare jbod unconfigured" -- "${COMP_WORDS[COMP_CWORD]}"))
+        return
+    fi
+    if [ $NUMARGS -lt 3 ]; then
+         _confluent_nr_completion
+         return
+    fi
+}
+
+_confluent_confluentdbutil_completion()
+{
+    _confluent_get_args
+    if [ $NUMARGS == 2 ]; then
+        COMPREPLY=($(compgen -W "dump restore merge showattrib" -- "${COMP_WORDS[COMP_CWORD]}"))
+        return
+    elif [ $NUMARGS == 3 ] && [ "${CMPARGS[1]}" == 'showattrib' ]; then
+        _confluent_nn_completion
+        return
+    elif [ $NUMARGS == 3 ] && [[ ${CMPARGS[1]} =~ ^(dump|restore|merge)$ ]]; then
+        compopt -o dirnames
+        COMPREPLY=()
+        return
+    fi
+}
+
 _confluent_nodeattrib_completion()
 {
     COMP_CANDIDATES=$(nodeattrib '~.>1' all | awk '{print $2}'|sed -e 's/://')
@@ -418,6 +451,11 @@ _confluent_nodediscover_completion()
 
 }
 complete -F _confluent_nodediscover_completion nodediscover
+complete -F _confluent_nr_completion nodeapply
+complete -F _confluent_nr_completion nodebmcpassword
+complete -F _confluent_nr_completion confluent2ansible
+complete -F _confluent_nr_completion confluent2hosts
+complete -F _confluent_confluentdbutil_completion confluentdbutil
 complete -F _confluent_nodeattrib_completion nodeattrib
 complete -F _confluent_nr_completion nodebmcreset
 complete -F _confluent_nodesetboot_completion nodeboot
@@ -432,6 +470,7 @@ complete -F _confluent_osimage_completion osdeploy
 complete -F _confluent_imgutil_completion imgutil
 complete -F _confluent_nodegroupattrib_completion nodegroupattrib
 complete -F _confluent_ng_completion nodegroupremove
+complete -F _confluent_ng_completion nodegrouprename
 complete -F _confluent_nr_completion nodehealth
 complete -F _confluent_nodeidentify_completion nodeidentify
 complete -F _confluent_nr_completion nodeinventory
@@ -439,11 +478,14 @@ complete -F _confluent_nodecertutil_completion nodecertutil
 complete -F _confluent_nodeattrib_completion nodelist
 complete -F _confluent_nodemedia_completion nodemedia
 complete -F _confluent_nodepower_completion nodepower
+complete -F _confluent_nr_completion nodeping
 complete -F _confluent_nr_completion noderemove
+complete -F _confluent_nr_completion noderename
 complete -F _confluent_nr_completion nodereseat
 complete -F _confluent_nodeshell_completion noderun
 complete -F _confluent_nr_completion nodesensors
 complete -F _confluent_nodesetboot_completion nodesetboot
+complete -F _confluent_nodestorage_completion nodestorage
 complete -F _confluent_nodeshell_completion nodeshell
 complete -F _confluent_nodesupport_completion nodesupport
 complete -F _confluent_nodelicense_completion nodelicense

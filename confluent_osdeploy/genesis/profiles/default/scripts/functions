@@ -100,7 +100,7 @@ run_remote_parts() {
 
 source_remote() {
     set_confluent_vars
-    unsettmpdir=0
+    local unsettmpdir=0
     echo
     echo '---------------------------------------------------------------------------'
     echo Sourcing $1 from https://$confluent_mgr/confluent-public/os/$confluent_profile/scripts/
@@ -111,7 +111,15 @@ source_remote() {
     echo Sourcing from $confluentscripttmpdir
     cd $confluentscripttmpdir
     fetch_remote $1
-    if [ $? != 0 ]; then echo $1 failed to download; return 1; fi
+    if [ $? != 0 ]; then
+        echo $1 failed to download
+        cd - > /dev/null
+        if [ "$unsettmpdir" = 1 ]; then
+            rm -rf $confluentscripttmpdir
+            unset confluentscripttmpdir
+        fi
+        return 1
+    fi
     chmod +x $1
     cmd=$1
     shift
@@ -122,13 +130,12 @@ source_remote() {
         unset confluentscripttmpdir
         unsettmpdir=0
     fi
-    rm -rf $confluentscripttmpdir
     return $retcode
 }
 
 run_remote() {
     requestedcmd="'$*'"
-    unsettmpdir=0
+    local unsettmpdir=0
     set_confluent_vars
     echo
     echo '---------------------------------------------------------------------------'
@@ -140,7 +147,15 @@ run_remote() {
     echo Executing in $confluentscripttmpdir
     cd $confluentscripttmpdir
     fetch_remote $1
-    if [ $? != 0 ]; then echo $requestedcmd failed to download; return 1; fi
+    if [ $? != 0 ]; then
+        echo $requestedcmd failed to download
+        cd - > /dev/null
+        if [ "$unsettmpdir" = 1 ]; then
+            rm -rf $confluentscripttmpdir
+            unset confluentscripttmpdir
+        fi
+        return 1
+    fi
     chmod +x $1
     cmd=$1
     if [ -x /usr/bin/chcon ]; then
