@@ -251,6 +251,8 @@ async def sync_list_to_node(sl, node, suffixes, peerip=None):
     finally:
         for root, dirnames, filenames in os.walk(targdir):
             os.chown(root, os.getuid(), -1)
+            # copystat may have dropped owner write
+            os.chmod(root, 0o700)
         shutil.rmtree(targdir)
     if not isinstance(output, str):
         output = output.decode('utf8')
