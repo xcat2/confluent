@@ -221,7 +221,7 @@ async def update_boot_linux(profiledir, profile, label):
         initramfs = os.path.basename(initramfs)
         initrds.append(initramfs)
     for initramfs in os.listdir(profiledir + '/boot/initramfs'):
-        if initramfs not in initrds:
+        if initramfs not in initrds and os.path.isfile(initramfs):
             initrds.append(initramfs)
     grubcfg += "    " + initrdcmd + " "
     for initramfs in initrds:
