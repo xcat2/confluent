@@ -1203,6 +1203,8 @@ class OEMHandler(generic.OEMHandler):
                 redres['Name'] = redres['Name'].replace('POWER-', '')
             if redres['Name'] == 'Software Inventory':
                 redres['Name'] = redres['Id']
+            if redres['Id'] == 'BMC-Backup':
+                redres['Name'] = redres['Id']
             appendidx = 2
             foundationalname = redres['Name']
             while redres['Name'] in usednames:
