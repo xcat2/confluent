@@ -1215,7 +1215,7 @@ class OEMHandler(generic.OEMHandler):
             buildid = ''
             version = redres.get('Version', None)
             if bname in bnames:
-                if version == '0' and redres.get('Updateable', True) == False:
+                if version == '0' and not redres.get('Updateable', True):
                     continue
                 if version == bnames[bname]:
                     continue
