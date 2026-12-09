@@ -1181,14 +1181,18 @@ class OEMHandler(generic.OEMHandler):
         fishclient.wc.set_timeout(oldtimeout)
         fwlist = copy.deepcopy(fwlist.get('Members', []))
         self._fwnamemap = {}
+        bnames = {}
+        usednames = set()
         for redres in fwlist:
             fwurl = redres.get('@odata.id')
             if not fwurl:
                 # malformed entry
                 continue
-            res = (redres, fwurl)
             if fwurl.startswith('/redfish/v1/UpdateService/FirmwareInventory/Bundle.'):
                 continue  # skip Bundle information for now
+            res = (redres, fwurl)
+            bname = os.path.basename(fwurl)
+            bname = bname.split('.')[0]
             if redres.get('Name', '').startswith('Firmware:'):
                 redres['Name'] = redres['Name'].replace('Firmware:', '')
             if redres['Name'].startswith('Firmware-PSoC') and 'Drive_Backplane' in redres["@odata.id"]:
@@ -1197,9 +1201,23 @@ class OEMHandler(generic.OEMHandler):
                 redres['Name'] = redres['Name'].replace('DEVICE-', '')
             if redres['Name'].startswith('POWER-PSU'):
                 redres['Name'] = redres['Name'].replace('POWER-', '')
+            if redres['Name'] == 'Software Inventory':
+                redres['Name'] = redres['Id']
+            appendidx = 2
+            foundationalname = redres['Name']
+            while redres['Name'] in usednames:
+                redres['Name'] = '{} {}'.format(foundationalname, appendidx)
+                appendidx += 1
+            usednames.add(redres['Name'])
             swid = redres.get('SoftwareId', '')
             buildid = ''
             version = redres.get('Version', None)
+            if bname in bnames:
+                if version == '0' and redres.get('Updateable', True) == False:
+                    continue
+                if version == bnames[bname]:
+                    continue
+            bnames[bname] = version
             for prefix in ['FPGA-', 'UEFI-', 'BMC-', 'LXPM-', 'DRVWN-', 'DRVLN-', 'LXUM']:
                 if swid.startswith(prefix):
                     buildid = swid.split('-')[1] + version.split('-')[0]
