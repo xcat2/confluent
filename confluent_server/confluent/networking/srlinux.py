@@ -203,7 +203,7 @@ class SRLinuxClient:
                             if macaddr:
                                 macport = macent.get('destination', None)
                                 if macport:
-                                    macdict.setdefault(macport, []).append(macaddr)
+                                    macdict.setdefault(macport, []).append(macaddr.lower())
         return macdict
 
     async def get_lldp(self):
