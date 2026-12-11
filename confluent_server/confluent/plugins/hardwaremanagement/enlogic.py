@@ -236,8 +236,8 @@ async def retrieve(nodes, element, configmanager, inputdata):
         for node in nodes:
             gp.spawn(read_sensors, element, node, configmanager)
         async for rsp in gp:
-            for msg in rsp:
-                yield msg
+            for cmsg in rsp:
+                yield cmsg
         return
     elif '/'.join(element).startswith('inventory/firmware/all'):
         gp = tasks.TaskPile(pdupool)
