@@ -44,6 +44,7 @@ import confluent.collective.manager as collective
 import confluent.discovery.core as disco
 import confluent.interface.console as console
 import confluent.exceptions as exc
+import confluent.features as features
 import confluent.messages as msg
 import confluent.mountmanager as mountmanager
 import confluent.networking.macmap as macmap
@@ -198,8 +199,26 @@ async def handle_deployment(configmanager, inputdata, pathcomponents,
     if len(pathcomponents) == 1:
         yield msg.ChildCollection('distributions/')
         yield msg.ChildCollection('profiles/')
+        yield msg.ChildCollection('features/')
         yield msg.ChildCollection('importing/')
         return
+    if pathcomponents[1] == 'features' and operation == 'retrieve':
+        if len(pathcomponents) == 2:
+            for feature in features.list_features():
+                yield msg.ChildCollection(feature + '/')
+            return
+        featname = pathcomponents[2]
+        if featname not in features.list_features():
+            raise exc.NotFoundException('Feature {0} not found'.format(featname))
+        if len(pathcomponents) == 3:
+            yield msg.ChildCollection('info')
+            return
+        if len(pathcomponents) == 4 and pathcomponents[3] == 'info':
+            try:
+                yield msg.KeyValueData(features.feature_info(featname))
+            except features.FeatureError as e:
+                raise exc.InvalidArgumentException(str(e))
+            return
     if pathcomponents[1] == 'distributions':
         if len(pathcomponents) == 2 and operation == 'retrieve':
             for dist in osimage.list_distros():
@@ -289,6 +308,44 @@ async def handle_deployment(configmanager, inputdata, pathcomponents,
                     yield res
                 return
     raise exc.NotFoundException('Unrecognized request')
+
+
+class NodeFeatures(object):
+    # Read only resolved features, ?profile= previews another profile
+
+    @staticmethod
+    def get_input_message(path, operation, inputdata, nodes, isnoderange,
+                          configmanager):
+        return inputdata or {}
+
+    @staticmethod
+    def update(nodes, element, configmanager, inputdata):
+        raise exc.InvalidArgumentException('Target is read-only')
+
+    create = delete = update
+
+    @staticmethod
+    async def retrieve(nodes, element, configmanager, inputdata):
+        if not isinstance(inputdata, dict):
+            raise exc.InvalidArgumentException('Invalid input')
+        profile = inputdata.get('profile', None)
+        if profile is not None and not isinstance(profile, str):
+            raise exc.InvalidArgumentException('profile must be a string')
+        if profile and not features.profile_exists(profile):
+            raise exc.InvalidArgumentException(
+                'Profile {0} not found'.format(profile))
+        attribs = configmanager.get_node_attributes(nodes, ('deployment.*',))
+        rebasewarns = {}  # nodes mostly share the profile and features
+        for node in util.natural_sort(nodes):
+            res = features.resolve(configmanager, node, profile,
+                                   attribs.get(node, {}))
+            key = (res.profile, tuple(res.active))
+            if key not in rebasewarns:
+                rebasewarns[key] = features.rebase_warning(res)
+            rebasewarn = rebasewarns[key]
+            if rebasewarn:
+                res.warnings.append(rebasewarn)
+            yield msg.KeyValueData(res.to_dict(), node)
 
 
 def _init_core():
@@ -493,6 +550,9 @@ def _init_core():
             'default': 'null',
         }),
         'deployment': {
+            'features': PluginRoute({
+                'handler': NodeFeatures
+            }),
             'lock': PluginRoute({
                 'handler': 'attributes'
             }),
@@ -829,6 +889,7 @@ async def create_group(inputdata, configmanager):
         attribmap = {groupname: inputdata}
     except KeyError:
         raise exc.InvalidArgumentException()
+    features.check_attribute(inputdata)
     try:
         await configmanager.add_group_attributes(attribmap, checkconflict=True)
     except ValueError as e:
@@ -845,6 +906,7 @@ async def create_node(inputdata, configmanager):
         attribmap = {nodename: inputdata}
     except KeyError:
         raise exc.InvalidArgumentException('name not specified')
+    features.check_attribute(inputdata)
     try:
         await configmanager.add_node_attributes(attribmap, checkconflict=True)
     except ValueError as e:
@@ -861,6 +923,7 @@ async def create_noderange(inputdata, configmanager):
             attribmap[node] = inputdata
     except KeyError:
         raise exc.InvalidArgumentException('name not specified')
+    features.check_attribute(inputdata)
     try:
         await configmanager.add_node_attributes(attribmap, checkconflict=True)
     except ValueError as e:

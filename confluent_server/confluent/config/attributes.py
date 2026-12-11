@@ -218,10 +218,18 @@ node = {
     'deployment.client_ip': {
         'description': ('Client IP used when most recently reporting state.')
     },
+    'deployment.features': {
+        'description': ('Comma separated features to apply at deployment '
+                        'after those in "features:" of profile.yaml, each '
+                        'as name (its value in profile.yaml, else its '
+                        'default), name=value or name=. '
+                        'Features not compatible with the profile are '
+                        'skipped, genesis profiles ignore features.'),
+    },
     'deployment.installedargs': {
         'description': ('Additional kernel command line arguments for the '
                         'installed OS, appended after the installedargs of '
-                        'the profile. They are written to the bootloader '
+                        'the profile and of its deployment features. They are written to the bootloader '
                         'configuration at install time, and are not applied '
                         'to systems that are already installed. Characters '
                         'that GRUB treats specially, such as &, ;, |, <, >, $ '
@@ -230,7 +238,7 @@ node = {
     'deployment.kernelargs': {
         'description': ('Additional kernel command line arguments to pass at '
                         'network boot, appended after the kernelargs of the '
-                        'profile. These arguments are not made '
+                        'profile and of its deployment features. These arguments are not made '
                         'persistent in the installed OS, except on SUSE 16, '
                         'whose installer keeps its own kernel arguments.'),
     },

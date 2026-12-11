@@ -18,6 +18,7 @@ path = os.path.realpath(os.path.join(path, '..', 'lib', 'python'))
 if path.startswith('/opt'):
     sys.path.append(path)
 import confluent.collective.manager as collective
+import confluent.features as features
 import confluent.selfservice as selfservice
 import confluent.deployment.download as download
 import confluent.util as util
@@ -71,6 +72,11 @@ async def main(args):
     osls = sp.add_parser('list', help='List OS images available for deployment')
     ubp = sp.add_parser('rebase', help='Update stock profile content from packaged updates')
     ubp.add_argument('profile', help='Profile to rebase from packaged content')
+    featp = sp.add_parser('features', help='List, show or create deployment features')
+    fsp = featp.add_subparsers(dest='featcmd')
+    fsp.add_parser('list', help='List deployment features')
+    fsp.add_parser('show', help='Show a deployment feature').add_argument('name', help='Feature name')
+    fsp.add_parser('create', help='Create a deployment feature').add_argument('name', help='Feature name')
     if len(sys.argv) >= 2 and sys.argv[1] == 'getfetchable':  # for bash completion
         distlist = download.list_fetchable_distributions()
         print (' '.join(distlist))
@@ -93,6 +99,8 @@ async def main(args):
         return await updateboot(cmdset.profile)
     if cmdset.command == 'rebase':
         return await rebase(cmdset.profile)
+    if cmdset.command == 'features':
+        return await features_command(cmdset.featcmd, getattr(cmdset, 'name', None))
     ap.print_help()
 
 def symlinkp(src, trg):
@@ -431,6 +439,9 @@ async def initialize(cmdset):
         os.makedirs('/var/lib/confluent/public/ipxe/aarch64', exist_ok=True)
         shutil.copy('/opt/confluent/lib/ipxe/ipxe-aarch64-shim.efi', '/var/lib/confluent/public/ipxe/aarch64/ipxe-shim.efi')
         shutil.copy('/opt/confluent/lib/ipxe/ipxe-aarch64.efi', '/var/lib/confluent/public/ipxe/aarch64/ipxe.efi')
+    if didsomething or cmdset.k or cmdset.l or cmdset.g or cmdset.p:
+        # a bare initialize only prints its usage hint, as before features
+        link_stock_features()
     if not didsomething and (cmdset.k or cmdset.l or cmdset.g or cmdset.p):
         if cmdset.g:
             if os.path.exists('/var/lib/confluent/public/os/genesis-x86_64'):
@@ -578,6 +589,152 @@ async def rebase(profilename):
             sys.exit(rsp['errorcode'])
         else:
             print(repr(rsp))
+
+
+SYNCFILESTEMPLATE = '''# Synced after the profile syncfiles. Relative sources come from files/
+# next to this file and need a destination, sections work as in profiles:
+#   example.conf -> /etc/example.conf (permissions=644)
+'''
+FEATURETEMPLATE = '''# Metadata of the {0} deployment feature, all keys are optional.
+# label: {0}
+# description: What this feature does
+# compatible: [el]             # OS categories, 'el' matches every el version
+# default: 'value'             # value when selected without =value
+# choices: ['value', 'other']
+# kernelargs: example=1        # network boot, a string or value: arguments
+# installedargs:               # installed system, same forms
+#   other: example=1
+# Scripts in scripts/<phase>.d/ get the value in $CONFLUENT_FEATURE_VALUE.
+# This directory is public, secrets and syncfiles belong in
+# /var/lib/confluent/private/features/{0}/.
+'''
+
+
+def confluent_user():
+    try:
+        return pwd.getpwnam('confluent')
+    except KeyError:
+        return None
+
+
+def mkdir_owned(path, mode=0o755, owner=None):
+    if os.path.isdir(path):
+        return
+    mkdir_owned(os.path.dirname(path), owner=owner)
+    oum = os.umask(0o22)
+    try:
+        os.mkdir(path, mode)
+    finally:
+        os.umask(oum)
+    if owner:
+        os.chown(path, owner.pw_uid, owner.pw_gid)
+
+
+def link_stock_features():
+    # an existing feature of the same name, stock or not, is left alone
+    try:
+        stock = sorted(os.listdir(features.STOCKDIR))
+    except OSError:
+        return
+    for name in stock:
+        target = os.path.join(features.PUBLICDIR, name)
+        if not features.valid_name(name) or os.path.lexists(target) or \
+                os.path.lexists(os.path.join(features.PRIVATEDIR, name)):
+            continue
+        mkdir_owned(features.PUBLICDIR, owner=confluent_user())
+        os.symlink(os.path.join(features.STOCKDIR, name), target)
+        print('Linked stock feature {0}'.format(name))
+
+
+async def features_command(action, name):
+    if name is not None and not features.valid_name(name):
+        sys.stderr.write('Invalid feature name "{0}"\n'.format(name))
+        sys.exit(1)
+    if action == 'show':
+        return await show_feature(name)
+    if action == 'create':
+        if os.getuid() != 0:
+            sys.stderr.write('This command must run as root user\n')
+            sys.exit(1)
+        return create_feature(name)
+    return await list_features()
+
+
+async def list_features():
+    c = client.Command()
+    names = []
+    async for rsp in c.read('/deployment/features/'):
+        if 'error' in rsp:
+            sys.stderr.write(rsp['error'] + '\n')
+            sys.exit(1)
+        names.append(rsp['item']['href'].replace('/', ''))
+    width = max([len(x) for x in names] + [0])
+    for name in names:
+        label = ''
+        async for rsp in c.read('/deployment/features/{0}/info'.format(name)):
+            if 'error' in rsp:
+                label = 'Error: ' + rsp['error']
+            else:
+                label = rsp.get('label', '') or ''
+        print('{0}  {1}'.format(name.ljust(width), label).rstrip())
+
+
+def _fmtfeatval(val):
+    if isinstance(val, list):
+        return ', '.join(str(x) for x in val)
+    if isinstance(val, dict):
+        return ', '.join('{0}: {1}'.format(k, v) for k, v in val.items())
+    return str(val)
+
+
+async def show_feature(name):
+    c = client.Command()
+    info = None
+    async for rsp in c.read('/deployment/features/{0}/info'.format(name)):
+        if 'error' in rsp:
+            sys.stderr.write(rsp['error'] + '\n')
+            sys.exit(1)
+        info = rsp
+    if info is None:
+        sys.stderr.write('Feature {0} not found\n'.format(name))
+        sys.exit(1)
+    print('name: {0}'.format(name))
+    order = ['label', 'description', 'compatible', 'default', 'choices',
+             'kernelargs', 'installedargs', 'phases', 'source']
+    order += sorted(x for x in info if x not in order and x != 'name')
+    for key in order:
+        if key in info and info[key] not in (None, '', [], {}):
+            print('{0}: {1}'.format(key, _fmtfeatval(info[key])))
+
+
+def create_feature(name):
+    pubdir = os.path.join(features.PUBLICDIR, name)
+    privdir = os.path.join(features.PRIVATEDIR, name)
+    if os.path.lexists(pubdir) or os.path.lexists(privdir):
+        sys.stderr.write('Feature {0} already exists\n'.format(name))
+        sys.exit(1)
+    owner = confluent_user()
+    oum = os.umask(0o22)
+    try:
+        mkdir_owned(features.PUBLICDIR, owner=owner)
+        for phase in features.PHASES:
+            mkdir_owned(os.path.join(pubdir, 'scripts', phase))
+        for phase in features.ANSIBLE_PHASES:
+            mkdir_owned(os.path.join(pubdir, 'ansible', phase))
+        with open(os.path.join(pubdir, 'feature.yaml'), 'w') as yout:
+            yout.write(FEATURETEMPLATE.format(name))
+        mkdir_owned(os.path.dirname(features.PRIVATEDIR), 0o700, owner)
+        mkdir_owned(features.PRIVATEDIR, 0o700, owner)
+        mkdir_owned(privdir, 0o700, owner)
+        mkdir_owned(os.path.join(privdir, 'files'), 0o700, owner)
+        with open(os.path.join(privdir, 'syncfiles'), 'w') as sout:
+            sout.write(SYNCFILESTEMPLATE)
+        if owner:
+            os.chown(os.path.join(privdir, 'syncfiles'), owner.pw_uid, owner.pw_gid)
+    finally:
+        os.umask(oum)
+    print('Created {0} and {1}'.format(pubdir, privdir))
+
 
 async def oslist():
     c = client.Command()

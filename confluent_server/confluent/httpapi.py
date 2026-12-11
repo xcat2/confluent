@@ -40,6 +40,7 @@ import confluent.discovery.core as disco
 import confluent.discovery.protocols.pxe as pxe
 import confluent.forwarder as forwarder
 import confluent.exceptions as exc
+import confluent.features as features
 import confluent.log as log
 import confluent.messages
 import confluent.core as pluginapi
@@ -767,11 +768,22 @@ async def resourcehandler_backend(req, make_response):
             nodename = request[2]
         bootfile = request[3]
         cfg = configmanager.ConfigManager(None)
-        nodec = cfg.get_node_attributes(nodename, ('deployment.pendingprofile', 'deployment.kernelargs'))
+        nodec = cfg.get_node_attributes(nodename, ('deployment.*',))
         pprofile = nodec.get(nodename, {}).get('deployment.pendingprofile', {}).get('value', None)
         if not pprofile:
             return await make_response(mimetype, 404, 'Not Found')
         kernelargs = nodec.get(nodename, {}).get('deployment.kernelargs', {}).get('value', None)
+        try:
+            fres = features.resolve(cfg, nodename, pprofile, nodec.get(nodename, {}))
+            if fres.errors:
+                raise features.FeatureError('; '.join(fres.errors))
+            featureargs = fres.args('kernelargs')
+        except Exception as e:
+            featureargs = ''
+            log.log({'warning': 'kernelargs of features of {0} are not applied: {1}'.format(nodename, e)})
+        if featureargs:
+            # features first, so deployment.kernelargs can override them
+            kernelargs = featureargs + ' ' + str(kernelargs or '')
         # one line of arguments, so nothing in the value becomes an iPXE command
         kernelargs = ' '.join(str(kernelargs or '').split())
         if kernelargs and bootfile in ('ipxe', 'ipxe.shim'):
@@ -791,7 +803,7 @@ async def resourcehandler_backend(req, make_response):
                         line = ' '.join(cmd)
                     bootscript.append(line)
             if not appended:
-                log.log({'warning': 'deployment.kernelargs of {0} is not applied, the boot script of profile {1} does not load a Linux kernel'.format(nodename, pprofile)})
+                log.log({'warning': 'kernelargs of {0} are not applied, the boot script of profile {1} does not load a Linux kernel'.format(nodename, pprofile)})
             return await make_response('text/plain', 200, 'OK', body='\n'.join(bootscript))
         redir = '/confluent-public/os/{0}/boot.{1}'.format(pprofile, bootfile)
         rsp = await make_response(mimetype, 302, 'Found', {'Location': redir})
