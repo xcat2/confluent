@@ -274,6 +274,10 @@ node = {
     'deployment.storage': {
         'description': ('Indicates the storage to use for OS deployment.  This may be a specific device name (for example nvme0n1 or /dev/nvme0n1), a persistent device link such as /dev/disk/by-path/..., or a more generic description such as "m2" to indicate that the OS should be deployed to an M.2 device.  The deployment fails if no disk matches.  If not specified, the default behavior is to prioritize according to various criteria and use the first disk based on that evaluation.'),
     },
+    'deployment.clear_storage': {
+        'description': ('In supported profiles, indicates approach to how storage should be cleared as part of OS deployment.  By default, the OS disk is always cleared and nothing else.  Custom partitioning will override this'),
+        'validlist': ('all', 'none'),
+    },
     'deployment.useinsecureprotocols': {
         'description': ('What phase(s) of boot are permitted to use insecure protocols '
                         '(TFTP and HTTP without TLS.  By default, only HTTPS is used.  However '
