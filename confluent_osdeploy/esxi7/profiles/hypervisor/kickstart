@@ -5,6 +5,27 @@ accepteula
 reboot
 %post --interpreter=busybox
 localcli network firewall unload
+cd /etc/vmware/ssl
+#openssl ecparam -name secp384r1 -genkey -out /etc/vmware/ssl/rui.key
+openssl genpkey -algorithm rsa -out /etc/vmware/ssl/rui.key -pkeyopt rsa_keygen_bits:4096
+openssl req -new -key /etc/vmware/ssl/rui.key -out /etc/vmware/ssl/rui.csr -subj "/CN=$(hostname)" >& /dev/null
+openssl req -new -key /etc/vmware/ssl/rui.key -out /etc/vmware/ssl/rui.csr -subj "/CN=$(hostname)"
+CERTOUT=$(mktemp)
+/opt/confluent/bin/apiclient /confluent-api/self/tlscert /etc/vmware/ssl/rui.csr -o $CERTOUT && mv -f $CERTOUT /etc/vmware/ssl/rui.crt
+mkdir /tmp/onetime
+cd /tmp/onetime
+ottar=$(find /vmfs -name onetime.tgz)
+tar xf $ottar
+cp /etc/vmware/ssl/rui.* var/lib/vmware/firstboot
+cp /etc/confluent/ca.pem var/lib/vmware/firstboot/castore.pem
+tar -C /tmp/onetime -f $ottar -cv var
 STATUP=$(mktemp)
 echo '{"status": "complete"}' > $STATUP
 /opt/confluent/bin/apiclient /confluent-api/self/updatestatus $STATUP
+
+%firstboot --interpreter=busybox
+unalias cp
+cp -f /var/lib/vmware/firstboot/rui.* /var/lib/vmware/firstboot/castore.pem /etc/vmware/ssl
+/etc/init.d/rhttpproxy restart
+/etc/init.d/hostd restart
+/etc/init.d/vpxa restart
