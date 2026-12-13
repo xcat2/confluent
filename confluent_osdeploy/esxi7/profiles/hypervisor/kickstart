@@ -18,9 +18,17 @@ ottar=$(find /vmfs -name onetime.tgz)
 tar xf $ottar
 cp /etc/vmware/ssl/rui.* var/lib/vmware/firstboot
 cp /etc/confluent/ca.pem var/lib/vmware/firstboot/castore.pem
+tar -C / -cvf var/lib/vmware/firstboot/confluent.tar etc/confluent opt/confluent/bin/apiclient
 tar -C /tmp/onetime -f $ottar -cv var
 STATUP=$(mktemp)
-echo '{"status": "complete"}' > $STATUP
+secboot=$(/usr/lib/vmware/secureboot/bin/secureBoot.py -s)
+# /usr/lib/vmware/secureboot/bin/secureBoot.py -s
+# if secureboot not enabled, go to staged, if enabled, go to 'complete'
+if [ "$secboot" = "Disabled" ]; then
+    echo '{"status": "staged"}' > $STATUP
+else
+    echo '{"status": "complete"}' > $STATUP
+fi
 /opt/confluent/bin/apiclient /confluent-api/self/updatestatus $STATUP
 
 %firstboot --interpreter=busybox
@@ -29,3 +37,8 @@ cp -f /var/lib/vmware/firstboot/rui.* /var/lib/vmware/firstboot/castore.pem /etc
 /etc/init.d/rhttpproxy restart
 /etc/init.d/hostd restart
 /etc/init.d/vpxa restart
+STATUP=$(mktemp)
+echo '{"status": "complete"}' > $STATUP
+cd /
+tar xf /var/lib/vmware/firstboot/confluent.tar
+python /opt/confluent/bin/apiclient /confluent-api/self/updatestatus $STATUP
