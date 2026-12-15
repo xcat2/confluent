@@ -88,7 +88,9 @@ async def get_extra_names(nodename, cfg, myip=None, preferadjacent=False, addloc
     dnsinfo = dnsinfo.get(nodename, {})
     domain = dnsinfo.get('dns.domain', {}).get('value', None)
     if domain and domain not in nodename:
-        names.add('{0}.{1}'.format(nodename, domain))
+        fullname = '{0}.{1}'.format(nodename, domain)
+        names.add(fullname)
+        names.add(fullname.lower())
     for keyname in dnsinfo:
         if keyname.endswith('hostname'):
             currnames = dnsinfo[keyname].get('value', None)
@@ -96,8 +98,11 @@ async def get_extra_names(nodename, cfg, myip=None, preferadjacent=False, addloc
                 currnames = currnames.split(',')
                 for currname in currnames:
                     names.add(currname)
+                    names.add(currname.lower())
                     if domain and domain not in currname:
-                        names.add('{0}.{1}'.format(currname, domain))
+                        fqdn = '{0}.{1}'.format(currname, domain)
+                        names.add(fqdn)
+                        names.add(fqdn.lower())
     if myip:
         ncfgs = [await netutil.get_nic_config(cfg, nodename, serverip=myip)]
         fncfg = await netutil.get_full_net_config(cfg, nodename, serverip=myip)
