@@ -28,6 +28,7 @@ class TaskHolder:
         self._args = args
         self._cancelled = False
         self._task = None
+        self._assigned = asyncio.Event()
     
     def cancel(self):
         self._cancelled = True
@@ -42,6 +43,13 @@ class TaskHolder:
     
     def assign_task(self, task):
         self._task = task
+        self._assigned.set()
+
+    async def wait(self):
+        # a holder queued by a full pool has no task yet
+        while self._task is None:
+            await self._assigned.wait()
+        return await self._task
     
 class TaskPile:
     def __init__(self, pool):
@@ -52,7 +60,7 @@ class TaskPile:
     def spawn(self, coro_func, *args):
         task = self.pool.schedule(coro_func, *args)
         self._taskholders.add(task)
-        self._tasks[task._task] = task
+        self._tasks[spawn_task(task.wait())] = task
         return task
     
     def __aiter__(self):
