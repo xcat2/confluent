@@ -298,32 +298,42 @@ def synchronize():
             if lastrsp:
                 opts = lastrsp.get('options', {})
                 for fname in opts:
-                    uid = -1
-                    gid = -1
-                    perms = None
-                    for opt in opts[fname]:
-                        if opt == 'owner':
-                            try:
-                                uid = pwd.getpwnam(opts[fname][opt]['name']).pw_uid
-                            except KeyError:
+                    try:
+                        uid = -1
+                        gid = -1
+                        perms = None
+                        for opt in opts[fname]:
+                            if opt == 'owner':
                                 try:
-                                    uid = opts[fname][opt]['id']
+                                    uid = pwd.getpwnam(opts[fname][opt]['name']).pw_uid
                                 except KeyError:
-                                    raise Exception(f"Unable to map owner of {fname}")
-                        elif opt == 'group':
-                            try:
-                                gid = grp.getgrnam(opts[fname][opt]['name']).gr_gid
-                            except KeyError:
-                                gid = opts[fname][opt]['id']
-                        elif opt == 'permissions':
-                            perms = int(opts[fname][opt], 8)
-                    if uid != -1 or gid != -1:
-                        # chown clears setuid (and setgid on a group-executable
-                        # file), even for root, so it must happen before the
-                        # chmod that applies them
-                        os.chown(fname, uid, gid)
-                    if perms is not None:
-                        os.chmod(fname, perms)
+                                    try:
+                                        uid = opts[fname][opt]['id']
+                                    except KeyError:
+                                        raise Exception(f"Unable to map owner of {fname}")
+                            elif opt == 'group':
+                                try:
+                                    gid = grp.getgrnam(opts[fname][opt]['name']).gr_gid
+                                except KeyError:
+                                    try:
+                                        gid = opts[fname][opt]['id']
+                                    except KeyError:
+                                        raise Exception(f"Unable to map group of {fname}")
+                            elif opt == 'permissions':
+                                perms = int(opts[fname][opt], 8)
+                        if uid != -1 or gid != -1:
+                            # chown clears setuid (and setgid on a group-executable
+                            # file), even for root, so it must happen before the
+                            # chmod that applies them
+                            os.chown(fname, uid, gid)
+                        if perms is not None:
+                            os.chmod(fname, perms)
+                    except Exception as e:
+                        # Retrying would fail the same way
+                        sys.stderr.write(
+                            'Error applying options to {}: {}\n'.format(fname, e))
+                        sys.stderr.flush()
+                        status = 500
         return status
     finally:
         shutil.rmtree(tmpdir)
