@@ -100,9 +100,10 @@ async def forward_video():
 def close_session(sessionid):
     for addr in forwardersbyclient.get(sessionid, []):
         killsock = forwardersbyclient[sessionid][addr]
-        sockhandler[killsock].kill()
+        sockhandler[killsock].cancel()
         del sockhandler[killsock]
-        killsock.close()
+        # only after the cancelled accept has let go of the socket
+        asyncio.get_running_loop().call_soon(killsock.close)
     if sessionid in forwardersbyclient:
         del forwardersbyclient[sessionid]
     for clip in ipsbysession.get(sessionid, ()):
@@ -110,9 +111,7 @@ def close_session(sessionid):
     if sessionid in ipsbysession:
         del ipsbysession[sessionid]
     for relay in list(relaysbysession.get(sessionid, ())):
-        conn = relaysbysession[sessionid][relay]
-        relay.kill()
-        conn.close()
+        relay.cancel()  # closes both connections
     if sessionid in relaysbysession:
         del relaysbysession[sessionid]
 

@@ -144,7 +144,8 @@ async def _sit_tasks():
                 try:
                     tsk = tsks[tskid]
                     del tsks[tskid]
-                    await tsk
+                    if not tsk.cancelled():
+                        await tsk
                 except Exception as e:
                     if logtrace:
                         logtrace()
