@@ -501,6 +501,12 @@ async def process_dhcp6req(handler, rqv, addr, net, cfg, nodeguess):
         await asyncio.sleep(0.01)
         tries -= 1
         mac = await neighutil.get_hwaddr(ip.split('%', 1)[0])
+    # iPXE sends the DUID-UUID in network byte order (RFC 6355), unlike DHCPv4
+    # option 97. Swap it if that matches a known node or this MAC's DHCPv4 UUID.
+    swapped = str(uuid.UUID(bytes_le=uuid.UUID(disco['uuid']).bytes))
+    if disco['uuid'] not in uuidmap and (
+            swapped in uuidmap or _mac_to_uuidmap.get(mac, None) == swapped):
+        disco['uuid'] = swapped
     info = {'hwaddr': mac, 'uuid': disco['uuid'],
             'architecture': disco['arch'], 'services': ('pxe-client',)}
     if ignoredisco.get(mac, 0) + 90 < time.time():
