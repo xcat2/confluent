@@ -315,12 +315,14 @@ class PmxConsole(conapi.Console):
             await self.lost()
 
     async def close(self):
-        if self.recvr:
+        # on a disconnect this runs in one of these tasks, which must not be cancelled
+        currtask = asyncio.current_task()
+        if self.recvr and self.recvr is not currtask:
             self.recvr.cancel()
-            self.recvr = None
-        if self.keeper:
+        self.recvr = None
+        if self.keeper and self.keeper is not currtask:
             self.keeper.cancel()
-            self.keeper = None
+        self.keeper = None
         if self.ws:
             await self.ws.close()
         if self.clisess:

@@ -77,12 +77,16 @@ class VmConsole(conapi.Console):
 
     async def close(self):
         self.connected = False
-        if self.recvr:
+        # on a disconnect this runs in recvr itself, which must not be cancelled
+        if self.recvr and self.recvr is not asyncio.current_task():
             self.recvr.cancel()
-            self.recvr = None
+        self.recvr = None
         if self.writer:
             self.writer.close()
-            await self.writer.wait_closed()
+            try:
+                await self.writer.wait_closed()
+            except OSError:
+                pass  # raised again if the peer reset the connection
 
     async def recvdata(self):
         try:

@@ -168,9 +168,10 @@ class TsmConsole(conapi.Console):
             await self.datacallback(conapi.ConsoleEvent.Disconnect)
 
     async def close(self):
-        if self.recvr:
+        # on a disconnect this runs in recvr itself, which must not be cancelled
+        if self.recvr and self.recvr is not asyncio.current_task():
             self.recvr.cancel()
-            self.recvr = None
+        self.recvr = None
         if self.ws:
             await self.ws.close()
             self.ws = None
