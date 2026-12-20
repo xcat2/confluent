@@ -695,7 +695,7 @@ async def remote_nodecfg(nodename, cfm):
     ipaddr = ipaddr.split('/', 1)[0]
     cloop = asyncio.get_running_loop()
     newipinfo = await cloop.getaddrinfo(ipaddr, 0)
-    ipaddr = newipinfo[0][-1][0]
+    ipaddr = newipinfo[0][-1]
     if not ipaddr:
         raise Exception('Cannot remote configure a system without known '
                          'address')
