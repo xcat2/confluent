@@ -2130,6 +2130,12 @@ class OEMHandler(object):
                         self._varsensormap[voltage['Name']] = {
                             'name': voltage['Name'], 'url': powurl,
                             'type': 'Voltage'}
+                for power in powinf.get('PowerControl', []):
+                    if 'Name' in power:
+                        self._varsensormap[power['Name']] = {
+                            'name': power['Name'], 'url': powurl,
+                            'type': 'Power',
+                            'member': power.get('MemberId', None)}
             thermurl = chassisinfo.get('Thermal', {}).get('@odata.id', '')
             if thermurl:
                 therminf = await self._do_web_request(thermurl, cache=1)
@@ -2189,4 +2195,14 @@ class OEMHandler(object):
                     unavail = val is None
                     return SensorReading(
                         None, sensor, value=val, units='V',
+                        unavailable=unavail)
+        elif sensor['type'] == 'Power':
+            for power in reading['PowerControl']:
+                # names need not be unique, MemberId is
+                if (power.get('Name', None) == sensor['name']
+                        and power.get('MemberId', None) == sensor['member']):
+                    val = power.get('PowerConsumedWatts', None)
+                    unavail = val is None
+                    return SensorReading(
+                        None, sensor, value=val, units='W',
                         unavailable=unavail)
