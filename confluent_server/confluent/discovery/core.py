@@ -1638,10 +1638,10 @@ async def wait_for_connection(bmcaddr):
         for addrinf in await cloop.getaddrinfo(bmcaddr, 443, proto=socket.IPPROTO_TCP):
             try:
                 tsock = socket.socket(addrinf[0])
-                tsock.settimeout(1)
-                tsock.connect(addrinf[4])
+                tsock.setblocking(False)
+                await asyncio.wait_for(cloop.sock_connect(tsock, addrinf[4]), 1)
                 return
-            except OSError:
+            except (OSError, asyncio.TimeoutError):
                 continue
         await asyncio.sleep(1)
 
