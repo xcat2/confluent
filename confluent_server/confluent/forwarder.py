@@ -63,7 +63,8 @@ async def forward_port(sock, target, clientip, sessionid):
             conn.close()
             continue
         try:
-            client = socket.create_connection((target, 443))
+            client = await asyncio.to_thread(
+                socket.create_connection, (target, 443), 10)
             client.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 1456)
         except Exception:
             conn.close()
@@ -86,13 +87,15 @@ async def forward_video():
         if cli[0] not in vidtargetbypeer or not sessionsbyip.get(cli[0], None):
             conn.close()
             continue
+        vidclient = None
         try:
-            vidclient = socket.create_connection((vidtargetbypeer[cli[0]],
-                                                  3900))
+            vidclient = await asyncio.to_thread(
+                socket.create_connection, (vidtargetbypeer[cli[0]], 3900), 10)
             vidclient.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 1456)
         except Exception:
             conn.close()
-            vidclient.close()
+            if vidclient:
+                vidclient.close()
             continue
         tasks.spawn(handle_connection(conn, vidclient))
 
