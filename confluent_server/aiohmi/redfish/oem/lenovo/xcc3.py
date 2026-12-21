@@ -121,7 +121,7 @@ class OEMHandler(generic.OEMHandler):
             #         'Cannot read extended inventory during firmware update')
             if self.webclient:
                 adapterdata = []
-                async for adata in self._do_bulk_requests([i['@odata.id'] for i in (await self.webclient.grab_json_response(
+                async for adata in self._do_bulk_requests([i['@odata.id'] for i in (await self._do_web_request(
                         '/redfish/v1/Chassis/1'))['Links']['PCIeDevices']]):
                     adapterdata.append(adata)           
                 if adapterdata:
@@ -227,7 +227,7 @@ class OEMHandler(generic.OEMHandler):
         storagedata = self.get_cached_data('lenovo_cached_storage')
         if not storagedata:
                 if self.webclient:
-                    chassisinfo = await self.webclient.grab_json_response('/redfish/v1/Chassis/1')
+                    chassisinfo = await self._do_web_request('/redfish/v1/Chassis/1')
                     storagedata = []
                     async for data in self._do_bulk_requests([i['@odata.id'] for i in chassisinfo['Links']['Drives']]):
                         storagedata.append(data)
