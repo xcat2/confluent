@@ -223,7 +223,7 @@ async def handle_request(req, make_response, mimetype):
         if not rb.get('path', None):
             return await make_response(mimetype, 400, 'Bad Request', body='Missing Path')
         targurl = '/affluent/systems/by-port/{0}/webaccess'.format(rb['path'])
-        tlsverifier = util.TLSCertVerifier(cfg, nodename, 'pubkeys.tls_hardwaremanager')
+        tlsverifier = util.TLSCertVerifier(cfg, nodename, 'pubkeys.tls_hardwaremanager', addpolicy='manual')
         wc = webclient.WebConnection(nodename, 443, verifycallback=tlsverifier.verify_cert)
         relaycreds = cfg.get_node_attributes(nodename, 'secret.*', decrypt=True)
         relaycreds = relaycreds.get(nodename, {})

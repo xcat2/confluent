@@ -263,11 +263,12 @@ _polbuilder = None
 
 
 class TLSCertVerifier(object):
-    def __init__(self, configmanager, node, fieldname, subject=None):
+    def __init__(self, configmanager, node, fieldname, subject=None, addpolicy=None):
         self.cfm = configmanager
         self.node = node
         self.fieldname = fieldname
         self.subject = subject
+        self.addpolicy = addpolicy
 
     def verify_by_ca(self, certificate):
         global _polbuilder
@@ -296,8 +297,11 @@ class TLSCertVerifier(object):
         storedprint = self.cfm.get_node_attributes(self.node, (self.fieldname,)
                                                    )
         storedprint = storedprint.get(self.node, {}).get(self.fieldname, {}).get('value', '')
-        newpolicy = self.cfm.get_node_attributes(self.node, ('pubkeys.addpolicy',))
-        newpolicy = newpolicy.get(self.node, {}).get('pubkeys.addpolicy', {}).get('value', '')
+        if self.addpolicy:
+            newpolicy = self.addpolicy
+        else:
+            newpolicy = self.cfm.get_node_attributes(self.node, ('pubkeys.addpolicy',))
+            newpolicy = newpolicy.get(self.node, {}).get('pubkeys.addpolicy', {}).get('value', '')
         if (not storedprint):
             # no stored value, check policy for next action
             if newpolicy == 'manual':
