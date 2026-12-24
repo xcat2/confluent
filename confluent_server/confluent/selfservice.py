@@ -232,9 +232,9 @@ async def handle_request(req, make_response, mimetype):
         if not relayuser or not relaypass:
             raise Exception('No credentials for {0}'.format(nodename))
         wc.set_basic_credentials(relayuser, relaypass)
-        rsp, status = await wc.grab_json_response_with_status(targurl)
+        _, status, headers = await wc.grab_response_with_status(targurl, allow_redirects=False)
         if status == 302:
-            newurl = rsp.headers['Location']
+            newurl = headers['Location']
             newhost, newport = newurl.replace('https://', '').split('/')[0].split(':')
             def verify_cert(certificate):
                 hashval = base64.b64decode(rb['fingerprint'])

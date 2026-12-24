@@ -39,6 +39,30 @@ class OEMHandler(generic.OEMHandler):
         self._certverify = webclient.verifycallback
         return self
 
+    async def supports_expand(self, url):
+        """Whether url answers $expand=. with its members inlined.
+
+        Only asked for sensor collections, which otherwise cost one request
+        per sensor. MegaRAC advertises expand support, but implementations
+        of it vary, so the answer is probed once per collection and a
+        collection that comes back as plain links keeps the per-member reads.
+        """
+        if not url.rstrip('/').endswith('/Sensors'):
+            return False
+        if not hasattr(self, '_expandsupport'):
+            self._expandsupport = {}
+        if url not in self._expandsupport:
+            try:
+                rsp = await self._do_web_request(url + '?$expand=.')
+            except Exception:
+                rsp = {}
+            members = rsp.get('Members', [])
+            # a paged answer would lose the sensors after the first page
+            self._expandsupport[url] = (
+                bool(members) and 'Members@odata.nextLink' not in rsp
+                and all('Name' in member for member in members))
+        return self._expandsupport[url]
+
     # Auxiliary power cycle, offered by the chassis on the megarac based systems
     # that have an aux power domain to cycle
     _auxresetaction = '#NvidiaChassis.AuxPowerReset'

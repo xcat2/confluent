@@ -195,12 +195,10 @@ class NodeHandler(object):
             if not relayuser or not relaypass:
                 raise Exception('No credentials for {0}'.format(self.relay_server))
             w.set_basic_credentials(relayuser, relaypass)
-            await w.request('GET', self.relay_url)
-            r = w.getresponse()
-            r.read()
-            if r.code != 302:
+            _, status, headers = await w.grab_response_with_status(self.relay_url, allow_redirects=False)
+            if status != 302:
                 raise Exception('Unexpected return from forwarder')
-            newurl = r.getheader('Location')
+            newurl = headers['Location']
             self.web_port = int(newurl.rsplit(':', 1)[-1][:-1])
             self.web_ip = self.relay_server
         else:
