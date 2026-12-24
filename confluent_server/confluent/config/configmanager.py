@@ -1248,8 +1248,14 @@ class _ExpressionFormat(string.Formatter):
             if optype not in self._supported_ops:
                 raise Exception("Unsupported operation")
             op = self._supported_ops[optype]
-            return op(int(self._handle_ast_node(node.left)),
-                      int(self._handle_ast_node(node.right)))
+            operand1 = int(self._handle_ast_node(node.left))
+            operand2 = int(self._handle_ast_node(node.right))
+            if op == operator.lshift:
+                if operand2 > 256:
+                    raise ValueError("Shift count must not exceed 256")
+            if operand1 > 2 ** 256 or operand2 > 2 ** 256:
+                raise ValueError("Operands must not exceed 2 ** 256")
+            return op(operand1, operand2)
         elif isinstance(node, ast.Index):
             return self._handle_ast_node(node.value)
         elif isinstance(node, ast.UnaryOp):

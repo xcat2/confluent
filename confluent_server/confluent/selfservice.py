@@ -513,6 +513,9 @@ async def handle_request(req, make_response, mimetype):
         update = yamlload(reqbody)
         statusstr = update.get('state', None)
         statusdetail = update.get('state_detail', None)
+        for val in (statusstr, statusdetail):
+            if val is not None and not isinstance(val, str):
+                return await make_response(mimetype, 400, 'Bad Request', body='Bad Request')
         if statusstr or 'status' in update:
             await cfg.set_node_attributes({nodename: {
                 'deployment.client_ip': {'value': clientip}}})
