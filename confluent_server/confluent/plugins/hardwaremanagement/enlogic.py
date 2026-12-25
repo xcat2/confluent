@@ -57,7 +57,9 @@ class EnlogicClient(object):
         cv = util.TLSCertVerifier(
             self.configmanager, self.node, 'pubkeys.tls_hardwaremanager'
         ).verify_cert
-        self._wc = wc.WebConnection(target, port=443, verifycallback=cv)
+        # Not known to cope with keepalive
+        self._wc = wc.WebConnection(
+            target, port=443, verifycallback=cv, keepalive=False)
         return self._wc
 
     async def grab_json_response(self, url, body=None):
