@@ -82,7 +82,9 @@ def run():
     argparser.add_option('-F', '--sync', action='store_true',
                          help='Run the syncfiles associated with the currently completed OS profile on the noderange')
     argparser.add_option('-P', '--scripts',
-                         help='Re-run specified scripts, with full path under scripts, e.g. post.d/first,firstboot.d/second')
+                         help='Re-run specified scripts, with full path under scripts, e.g. post.d/first,firstboot.d/second, '
+                              'or feature scripts with path under /confluent-public/, e.g. features/ib/scripts/post.d/30-ib.sh '
+                              '(nodes deployed before feature support need a refreshed /etc/confluent/functions)')
     argparser.add_option('-A', '--automation',
                          help='Run the automation scripts associated with the current OS profile on the noderange, specifying category (onboot.d/firstboot.d/post.d)')
     argparser.add_option('-m', '--maxnodes', type='int',
@@ -126,7 +128,10 @@ def run():
         cmdstorun.append(['run_remote_python', 'syncfileclient'])
     if options.scripts:
         for script in options.scripts.split(','):
-            cmdstorun.append(['run_remote', script])
+            if script.startswith('features/'):
+                cmdstorun.append(['remote_path', 'run_remote', script])
+            else:
+                cmdstorun.append(['run_remote', script])
     if not cmdstorun:
         if options.automation:
             sys.exit(autoexitcode)
