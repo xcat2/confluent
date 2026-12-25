@@ -56,7 +56,6 @@ def setpending(nr, profile, profilebynodes, cli):
             args = {'deployment.pendingprofile': prof, 'deployment.state': '', 'deployment.state_detail': '', 'deployment.state_last_updated': ''}
             if not prof.startswith('genesis-'):
                 args['deployment.stagedprofile'] = ''
-                args['deployment.profile'] = ''
             for rsp in cli.update('/nodes/{0}/attributes/current'.format(node),
                                   args):
                 pass
@@ -64,7 +63,6 @@ def setpending(nr, profile, profilebynodes, cli):
     args = {'deployment.pendingprofile': profile, 'deployment.state': '', 'deployment.state_detail': '', 'deployment.state_last_updated': ''}
     if not profile.startswith('genesis-'):
         args['deployment.stagedprofile'] = ''
-        args['deployment.profile'] = ''
     for rsp in cli.update('/noderange/{0}/attributes/current'.format(nr),
                           args):
         pass
@@ -188,7 +186,11 @@ def main(args):
         for node in sortutil.natural_sort(databynode):
             profile = databynode[node].get('deployment.pendingprofile', '')
             if profile:
-                profile = 'pending: {}'.format(profile)
+                lastprofile = databynode[node].get('deployment.profile', '')
+                if lastprofile in ('', profile):
+                    profile = 'pending: {}'.format(profile)
+                else:
+                    profile = 'pending: {}, last deployed: {}'.format(profile, lastprofile)
             else:
                 profile = databynode[node].get('deployment.stagedprofile', '')
                 if profile:
