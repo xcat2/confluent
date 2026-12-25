@@ -37,8 +37,8 @@ class NodeHandler(generic.NodeHandler):
             user = self.DEFAULT_USER
         if password is None:
             password = self.DEFAULT_PASS
-        return await ipmicommand.create(self.ipaddr, user, password,
-                                   privlevel=priv, keepalive=False)
+        return await ipmicommand.Command.create(self.ipaddr, user, password,
+                                                privlevel=priv, keepalive=False)
 
     def __init__(self, info, configmanager):
         self.trieddefault = None
