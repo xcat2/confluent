@@ -21,31 +21,32 @@ import aiohmi.exceptions as exc
 
 async def get_handler(sysinfo, sysurl, webclient, cache, cmd, rootinfo={}):
     if not sysinfo:  # we are before establishing there is one system, and one manager...
-        systems, status = await webclient.grab_json_response_with_status('/redfish/v1/Systems')
-        if status == 401:
-            raise exc.PyghmiException('Access Denied')
-        if status == 200:
+        try:
+            systems = await cmd._do_web_request('/redfish/v1/Systems')
             for system in systems.get('Members', []):
                 if system.get('@odata.id', '').endswith('/1'):
                     sysurl = system['@odata.id']
-                    sysinfo, status = await webclient.grab_json_response_with_status(sysurl)
+                    sysinfo = await cmd._do_web_request(sysurl)
                     break
+        except exc.PyghmiException as pe:
+            if 'Access Denied' in str(pe):
+                raise
     leninf = sysinfo.get('Oem', {}).get('Lenovo', {})
     mgrinfo = {}
     if leninf:
-        mgrinfo, status = await webclient.grab_json_response_with_status('/redfish/v1/Managers/1')
-        if status != 200:
-            mgrinfo = {}
+        try:
+            mgrinfo = await cmd._do_web_request('/redfish/v1/Managers/1')
+        except exc.PyghmiException:
+            pass
     if not leninf:
-        mgrcollection, status = await webclient.grab_json_response_with_status('/redfish/v1/Managers')
-        if status != 200:
-            mgrcollection = {}
+        mgrcollection = await cmd._do_web_request('/redfish/v1/Managers')
         managers = mgrcollection.get('Members', [])
         if len(managers) != 1:
             raise exc.PyghmiException('Unexpected number of managers found')
-        mgrinfo, status = await webclient.grab_json_response_with_status(managers[0].get('@odata.id', ''))
-        if status != 200:
-            mgrinfo = {}
+        try:
+            mgrinfo = await cmd._do_web_request(managers[0].get('@odata.id', ''))
+        except exc.PyghmiException:
+            pass
         if 'Ami' in mgrinfo.get('Oem', {}):
             return await tsma.TsmHandler.create(sysinfo, sysurl, webclient, cache, gpool=cmd._gpool)
     elif 'xclarity controller' in mgrinfo.get('Model', '').lower():
