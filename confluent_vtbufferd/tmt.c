@@ -236,7 +236,8 @@ HANDLER(sgr)
 HANDLER(rep)
     if (!c->c) return;
     wchar_t r = l->chars[c->c - 1].c;
-    for (size_t i = 0; i < P1(0); i++)
+    size_t n = MIN(P1(0), s->nline * s->ncol);
+    for (size_t i = 0; i < n; i++)
         writecharatcurs(vt, r);
 }
 

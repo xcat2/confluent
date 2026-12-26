@@ -182,8 +182,8 @@ void dump_vt(TMT* outvt, int outfd) {
 
 int handle_traffic(int fd) {
     int cmd, length;
-    char currnode[MAXNAMELEN];
-    char cmdbuf[MAXDATALEN];
+    char currnode[MAXNAMELEN + 1];
+    char cmdbuf[MAXDATALEN + 1];
     char *nodename;
     TMT *currvt = NULL;
     TMT *outvt = NULL;
@@ -194,12 +194,16 @@ int handle_traffic(int fd) {
     length = cmd & 536870911;
     cmd = cmd >> 29;
     if (cmd == SETNODE) {
+        if (length > MAXNAMELEN)
+            length = MAXNAMELEN;
         cmd = read(fd, currnode, length);
         currnode[length] = 0;
         if (cmd < 0)
             return 0;
         currvt = set_termentbyname(currnode, fd);
     } else if (cmd == WRITE) {
+        if (length > MAXDATALEN)
+            length = MAXDATALEN;
         if (currvt == NULL) {
             nodename = nodenames[fd];
             currvt = set_termentbyname(nodename, fd);
@@ -210,6 +214,8 @@ int handle_traffic(int fd) {
             return 0;
         tmt_write(currvt, cmdbuf, length);
     } else if (cmd == READBUFF) {
+        if (length > MAXDATALEN)
+            length = MAXDATALEN;
         cmd = read(fd, cmdbuf, length);
         cmdbuf[length] = 0;
         if (cmd < 0)
