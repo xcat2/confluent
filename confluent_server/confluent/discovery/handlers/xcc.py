@@ -171,7 +171,7 @@ class NodeHandler(immhandler.NodeHandler):
         ipmicmd = None
         try:
             ipmicmd = await self._get_ipmicmd(self._currcreds[0], self._currcreds[1])
-            await ipmicmd.xraw_command(netfn=0x3a, command=0xf1, data=(1,))
+            await ipmicmd.raw_command(netfn=0x3a, command=0xf1, data=(1,))
         except pygexc.IpmiException as e:
             if (e.ipmicode != 193 and 'Unauthorized name' not in str(e) and
                     'Incorrect password' not in str(e) and
