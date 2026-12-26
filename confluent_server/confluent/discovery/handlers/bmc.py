@@ -63,11 +63,11 @@ class NodeHandler(generic.NodeHandler):
             'secret.hardwaremanagementuser', {}).get('value', None)
         passwd = creds.get(nodename, {}).get(
             'secret.hardwaremanagementpassword', {}).get('value', None)
+        havecustomcreds = False
         try:
             ic = await self._get_ipmicmd()
             passwd = self.DEFAULT_PASS
         except pygexc.IpmiException:
-            havecustomcreds = False
             if user is not None and user != self.DEFAULT_USER:
                 havecustomcreds = True
             else:
