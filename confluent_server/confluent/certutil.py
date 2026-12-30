@@ -444,7 +444,9 @@ async def create_certificate(keyout=None, certout=None, csrfile=None, subj=None,
             try:
                 tmphdl, tmpcertout = tempfile.mkstemp()
                 os.close(tmphdl)
+                # openssl ca does not lock its database
                 await util.check_call(
+                    'flock', '/etc/confluent/tls/ca',
                     'openssl', 'ca', '-config', cacfgfile, '-rand_serial',
                     '-in', csrfile, '-out', tmpcertout, '-batch', '-notext',
                     '-startdate', startdate, '-enddate', enddate, '-md', 'sha384',
