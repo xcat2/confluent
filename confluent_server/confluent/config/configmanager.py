@@ -1510,14 +1510,18 @@ class ConfigManager(object):
         if attribute_name_is_invalid(attribute):
             raise ValueError(
                 '{0} is not a valid attribute name'.format(attribute))
+        isglob = any(x in attribute for x in '*?[')
+        cfgnodes = self._cfgstore['nodes']
         for node in nodes:
+            nodecfg = cfgnodes[node]
             try:
-                currvals = [self._cfgstore['nodes'][node][attribute]['value']]
+                currvals = [nodecfg[attribute]['value']]
             except KeyError:
                 # Let's treat 'not set' as being an empty string for this path
-                currvals = list(
-                    [self._cfgstore['nodes'][node][x].get('value', '') 
-                    for x in fnmatch.filter(self._cfgstore['nodes'][node], attribute)])
+                currvals = []
+                if isglob:
+                    currvals = [nodecfg[x].get('value', '')
+                                for x in fnmatch.filter(nodecfg, attribute)]
                 currvals.append('')
             for currval in currvals:
                 if exmatch:
