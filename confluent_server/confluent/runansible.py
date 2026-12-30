@@ -33,6 +33,7 @@ import tempfile
 
 anspypath = None
 running_status = {}
+playpool = None
 
 async def recv_exact(conn, size):
     data = b''
@@ -117,7 +118,14 @@ class PlayRunner(object):
         self.stdout = ''
 
     def _start_playbooks(self):
-        self.worker = tasks.spawn(self._really_run_playbooks())
+        global playpool
+        if playpool is None:
+            # each run is an ansible process of about 100 MB, let them use
+            # about a quarter of the memory
+            memory = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+            playpool = tasks.TaskPool(max(16, memory // (400 << 20)))
+        self.worker = tasks.spawn(
+            playpool.schedule(self._really_run_playbooks).wait())
 
     def get_available_results(self):
         avail = self.results
