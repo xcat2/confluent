@@ -282,7 +282,6 @@ class TimedAndSizeRotatingFileHandler(BaseRotatingHandler):
             t = int(time.time())
         self.rolloverAt = self.computeRollover(t)
         self.sizeRollingCount = 0
-        self.initSizeRollingCount()
 
     def computeRollover(self, currentTime):
         """
@@ -436,6 +435,8 @@ class TimedAndSizeRotatingFileHandler(BaseRotatingHandler):
         return dbfn, dtfn
 
     def _deleteFilesForSizeRolling(self):
+        # Only needed here, and too slow to do for every node at startup
+        self.initSizeRollingCount()
         for i in range(self.sizeRollingCount, self.backupCount -1, -1):
             dbfn = "%s.%d" % (self.binpath, i)
             dtfn = "%s.%d" % (self.textpath, i)
