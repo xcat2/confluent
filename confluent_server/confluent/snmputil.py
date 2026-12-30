@@ -91,6 +91,12 @@ class Session(object):
                 privProtocol=privproto)
         self.eng = snmp.SnmpEngine()
 
+    def __del__(self):
+        # the event loop keeps a used engine alive: a socket and a 100ms timer
+        eng = getattr(self, 'eng', None)
+        if eng and eng.transportDispatcher:
+            eng.transportDispatcher.closeDispatcher()
+
     async def walk(self, oid):
         """Walk over children of a given OID
 
