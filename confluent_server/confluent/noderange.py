@@ -209,15 +209,15 @@ class ReverseNodeRange(object):
     @property
     def noderange(self):
         subsetgroups = []
+        if lastnoderange:
+            for nr in lastnoderange:
+                if lastnoderange[nr] - self.nodes:
+                    continue
+                if self.nodes - lastnoderange[nr]:
+                    continue
+                return nr
         allgroups = self.cfm.get_groups(sizesort=True)
         for group in allgroups:
-            if lastnoderange:
-                for nr in lastnoderange:
-                    if lastnoderange[nr] - self.nodes:
-                        continue
-                    if self.nodes - lastnoderange[nr]:
-                        continue
-                    return nr
             nl = set(
                 self.cfm.get_nodegroup_attributes(group).get('nodes', []))
             if len(nl) > len(self.nodes) or not nl:
