@@ -785,7 +785,9 @@ class ProxyConsole(object):
         tasks.spawn(self.relay_data())
 
     async def detachsession(self, session):
-        # we will disappear, so just let that happen...
+        if self._attribwatcher is not None:
+            self.cfm.remove_watcher(self._attribwatcher)
+            self._attribwatcher = None
         if self.remote:
             try:
                 await tlvdata.send(self.remote, {'operation': 'stop'})
