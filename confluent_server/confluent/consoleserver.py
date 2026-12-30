@@ -52,8 +52,16 @@ def chunk_output(output, n):
 async def get_buffer_connection():
     out = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     out.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+    out.setblocking(False)
     try:
-        out.connect("\x00confluent-vtbuffer")
+        while True:
+            try:
+                out.connect("\x00confluent-vtbuffer")
+                break
+            except BlockingIOError:
+                # Too many connections are waiting. vtbufferd may be sending a
+                # screen and need us to read it, so do not block here
+                await asyncio.sleep(0.01)
     except Exception:
         try:
             out.close()
@@ -114,16 +122,16 @@ async def send_output(nodename, output):
         return
     if not isinstance(nodename, bytes):
         nodename = nodename.encode('utf8')
-    rdr, writer = await asyncio.open_unix_connection(sock=out)
-    hdr = struct.pack('I', len(nodename) | (1 << 29))
-    writer.write(hdr)
-    writer.write(nodename)
-    for chunk in chunk_output(output, 8192):
-        writer.write(struct.pack('I', len(chunk) | (2 << 29)))
-        writer.write(chunk)
-    await writer.drain()
-    writer.close()
-    await writer.wait_closed()
+    # Does not wait unless vtbufferd falls behind. An asyncio stream always
+    # waits, which leaves a connection per console open at once, and
+    # vtbufferd can only track 2053 of them
+    loop = asyncio.get_running_loop()
+    with out:
+        await loop.sock_sendall(
+            out, struct.pack('I', len(nodename) | (1 << 29)) + nodename)
+        for chunk in chunk_output(output, 8192):
+            await loop.sock_sendall(
+                out, struct.pack('I', len(chunk) | (2 << 29)) + chunk)
 
 def _utf8_normalize(data, decoder):
     # first we give the stateful decoder a crack at the byte stream,
