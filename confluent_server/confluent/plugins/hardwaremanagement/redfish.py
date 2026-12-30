@@ -20,6 +20,7 @@ import confluent.exceptions as exc
 from confluent.exceptions import exc_text
 import confluent.firmwaremanager as firmwaremanager
 import confluent.messages as msg
+import confluent.tasks as tasks
 import confluent.util as util
 import copy
 import errno
@@ -279,18 +280,19 @@ async def perform_requests(operator, nodes, element, cfg, inputdata, realop):
     configdata = cfg.get_node_attributes(nodes, _configattributes)
     cfg.decrypt = cryptit
     resultdata = asyncio.Queue()
-    livingthreads = set([])
-    numnodes = len(nodes)
+    pending = numnodes = len(nodes)
+    # A power change waits for the node, so do not hold back the others
+    workers = tasks.TaskPool(1024 if operator == 'read' else numnodes)
     for node in nodes:
-        livingthreads.add(asyncio.create_task(
-            perform_request(operator, node, element, configdata, inputdata,
-                cfg, resultdata, realop)))
-    while livingthreads:
+        workers.schedule(perform_request, operator, node, element, configdata,
+                         inputdata, cfg, resultdata, realop)
+    while pending:
         try:
             bundle = []
             datum = await asyncio.wait_for(resultdata.get(), timeout=10.0)
             while datum:
                 if datum == 'Done':
+                    pending -= 1
                     datum = None
                     break
                 if isinstance(datum, Exception):
@@ -312,9 +314,6 @@ async def perform_requests(operator, nodes, element, cfg, inputdata, realop):
             for datum in sorted(
                     bundle, key=lambda x: util.naturalize_string(x[0])):
                 yield datum[1]
-        for t in list(livingthreads):
-            if t.done():
-                livingthreads.discard(t)
     try:
         # drain queue if a thread put something on the queue and died
         while True:
