@@ -611,8 +611,10 @@ async def handle_request(req, make_response, mimetype):
         rst = runansible.running_status.get(nodename, None)
         if not rst:
             return await make_response(mimetype, 204, 'Not Running')
+        if not rst.complete:
+            await asyncio.sleep(2)  # the nodes ask again without a pause
         mrsp = await make_response(mimetype, 200, 'OK')
-        if rst.complete:
+        if rst.complete and runansible.running_status.get(nodename) is rst:
             del runansible.running_status[nodename]
         await mrsp.write(rst.dump_text().encode('utf8'))
         return mrsp
