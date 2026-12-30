@@ -221,6 +221,8 @@ async def sync_list_to_node(sl, node, suffixes, peerip=None):
         # is what forced preservation to be rolled back in the past.
         output, stderr = await util.check_output(
             'rsync', '-vLpgotDA', '--no-implied-dirs', '--files-from=-',
+            # notice a node that was reset mid sync, else ssh waits for hours
+            '-e', 'ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4',
             # content out of confluent's own storage is owned by the account
             # the daemon runs as, which normally does not exist on the node
             # and would arrive as a meaningless numeric id; every other owner
