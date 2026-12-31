@@ -493,7 +493,7 @@ async def _unixdomainhandler(bind_group=None, bind_perms=None,
                 authname = pwd.getpwuid(uid).pw_name
             except KeyError:
                 cnn.close()
-                return
+                continue
         tasks.spawn(sessionhdl(cnn, authname, skipauth))
         #asyncio.create_task(sessionhdl(cnn, authname, skipauth))
 
