@@ -89,7 +89,9 @@ class NxApiClient:
             self.password = self.password.decode()
         except Exception:
             pass
-        self.wc = webclient.WebConnection(switch, port=443, verifycallback=cv)
+        # Not known to cope with keepalive
+        self.wc = webclient.WebConnection(
+            switch, port=443, verifycallback=cv, keepalive=False)
         self.logged = False
 
     async def login(self):

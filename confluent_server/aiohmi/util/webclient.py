@@ -18,6 +18,7 @@
 
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import os
@@ -32,6 +33,30 @@ from aiohttp.cookiejar import CookieJar
 # Give up on a stalled BMC after 60s, not aiohttp's 300s total
 DEFAULT_TIMEOUT = aiohttp.ClientTimeout(
     total=None, sock_connect=30, sock_read=60)
+
+
+# One connection pool per event loop, shared by every WebConnection, so that
+# consecutive requests reuse a TLS connection.  Connections are keyed by the
+# certificate verifier too, so one is never used on behalf of another node.
+_connectors = {}
+
+# Base URLs of devices that closed a kept connection without announcing it.
+# They get a new connection per request from then on.
+_nokeepalive = set()
+
+
+def _connector():
+    loop = asyncio.get_running_loop()
+    connector = _connectors.get(loop, None)
+    if connector is None or connector.closed:
+        for oldloop in [x for x in _connectors if x.is_closed()]:
+            del _connectors[oldloop]
+        # No limit, as the default of 100 would apply across all devices.
+        # Drop idle connections before the BMC does, since a request racing
+        # its close can fail.
+        connector = aiohttp.TCPConnector(limit=0, keepalive_timeout=2)
+        _connectors[loop] = connector
+    return connector
 
 
 # Used as the separator for form data
@@ -262,8 +287,10 @@ def assign_upload_form(filename, ffilename, data, formname, otherfields, boundar
 
 
 class WebConnection:
-    def __init__(self, host, port, verifycallback=None, timeout=None):
+    def __init__(self, host, port, verifycallback=None, timeout=None,
+                 keepalive=True):
         self.port = port
+        self.keepalive = keepalive
         self.thehost = host
         if ':' in host and '[' not in host:
             self.host = f'[{host}]'
@@ -296,12 +323,55 @@ class WebConnection:
     def get_timeout(self):
         return self.timeout
     
+    def _session(self, reuse=True, trace_configs=None):
+        connector = None
+        # Some PDUs close the connection without saying so in the response
+        if (reuse and self.keepalive and self.baseurl not in _nokeepalive
+                and self.stdheaders.get('Connection', None) != 'close'):
+            connector = _connector()
+        return aiohttp.ClientSession(
+            self.baseurl, connector=connector,
+            connector_owner=connector is None, cookie_jar=self.cookies,
+            timeout=self.timeout, trace_configs=trace_configs)
+
+    @contextlib.asynccontextmanager
+    async def _open(self, method, url, **kwargs):
+        reused = False
+
+        async def note_reuse(session, ctx, params):
+            nonlocal reused
+            reused = True
+
+        trace = aiohttp.TraceConfig()
+        trace.on_connection_reuseconn.append(note_reuse)
+        # Only a get can be retried safely, so only a get uses the pool
+        for reuse in (method == 'get', False):
+            reused = False
+            async with self._session(reuse, [trace]) as session:
+                try:
+                    rsp = await getattr(session, method)(
+                        url, ssl=self.ssl, **kwargs)
+                except (aiohttp.ServerDisconnectedError,
+                        aiohttp.ClientOSError) as exc:
+                    # A failure to connect says nothing about keepalive
+                    if not (reuse and reused) or isinstance(
+                            exc, aiohttp.ClientConnectorError):
+                        raise
+                    _nokeepalive.add(self.baseurl)
+                    continue
+                async with rsp:
+                    yield rsp
+                return
+
     def set_header(self, key, value):
         self.stdheaders[key] = value
 
     def dupe(self, timeout=None):
         newwc = WebConnection(self.host, self.port,
-                              verifycallback=self.verifycallback, timeout=timeout or self.timeout)
+                              verifycallback=self.verifycallback, timeout=timeout or self.timeout,
+                              keepalive=self.keepalive)
+        # Same verifier, so the copy can reuse the connections this one opened
+        newwc.ssl = self.ssl
         newwc.stdheaders = self.stdheaders.copy()
         newwc.cookies = CookieJar(quote_cookie=False, unsafe=True)
         for cookie in self.cookies:
@@ -324,16 +394,13 @@ class WebConnection:
         if referer:
             headers['referer'] = referer
         method = method.lower()
-        async with aiohttp.ClientSession(
-                self.baseurl, cookie_jar=self.cookies, timeout=self.timeout) as session:
-            thefunc = getattr(session, method)
-            kwargs = {}
-            if isinstance(body, dict):
-                kwargs['json'] = body
-            elif body:
-                kwargs['data'] = body
-            async with thefunc(url, headers=headers, ssl=self.ssl, **kwargs):
-                pass
+        kwargs = {}
+        if isinstance(body, dict):
+            kwargs['json'] = body
+        elif body:
+            kwargs['data'] = body
+        async with self._open(method, url, headers=headers, **kwargs):
+            pass
 
     def set_basic_credentials(self, username, password):
         if isinstance(username, bytes) and not isinstance(username, str):
@@ -375,26 +442,24 @@ class WebConnection:
         method = method.lower()
         if 'Content-Type' in headers and method.lower() in ('get', 'delete'):
             del headers['Content-Type']
-        async with aiohttp.ClientSession(self.baseurl, cookie_jar=self.cookies, timeout=self.timeout) as session:
-            thefunc = getattr(session, method)
-            kwargs = {}
-            if isinstance(data, dict):
-                kwargs['json'] = data
-                if 'Content-Type' not in headers:
-                    headers['Content-Type'] = 'application/json'
-            elif data is not None:
-                kwargs['data'] = data
-            kwargs['allow_redirects'] = allow_redirects
-            async with thefunc(url, headers=headers, ssl=self.ssl, **kwargs) as rsp:
-                if rsp.status >= 200 and rsp.status < 300:
-                    if expect_type == 'json':
-                        return await rsp.json(content_type=''), rsp.status, rsp.headers
-                    elif expect_type == 'text':
-                        return await rsp.text(), rsp.status, rsp.headers
-                    else:
-                        return await rsp.read(), rsp.status, rsp.headers
+        kwargs = {}
+        if isinstance(data, dict):
+            kwargs['json'] = data
+            if 'Content-Type' not in headers:
+                headers['Content-Type'] = 'application/json'
+        elif data is not None:
+            kwargs['data'] = data
+        kwargs['allow_redirects'] = allow_redirects
+        async with self._open(method, url, headers=headers, **kwargs) as rsp:
+            if rsp.status >= 200 and rsp.status < 300:
+                if expect_type == 'json':
+                    return await rsp.json(content_type=''), rsp.status, rsp.headers
+                elif expect_type == 'text':
+                    return await rsp.text(), rsp.status, rsp.headers
                 else:
                     return await rsp.read(), rsp.status, rsp.headers
+            else:
+                return await rsp.read(), rsp.status, rsp.headers
 
     async def download(self, url, dlfile, downloader=None):
         """Download a file to filename or file object
@@ -405,16 +470,15 @@ class WebConnection:
         dlheaders = self.stdheaders.copy()
         if 'Accept-Encoding' in dlheaders:
             del dlheaders['Accept-Encoding']
-        async with aiohttp.ClientSession(self.baseurl, cookie_jar=self.cookies, timeout=self.timeout) as session:
-            async with session.get(url, headers=dlheaders, ssl=self.ssl) as rsp:
-                if downloader:
-                    downloader.contentlen = rsp.headers.get('content-length', None)
-                    try:
-                        downloader.contentlen = int(downloader.contentlen)
-                    except Exception:
-                        downloader.contentlen = None
-                async for chunk in rsp.content.iter_chunked(16384):
-                    dlfile.write(chunk)
+        async with self._open('get', url, headers=dlheaders) as rsp:
+            if downloader:
+                downloader.contentlen = rsp.headers.get('content-length', None)
+                try:
+                    downloader.contentlen = int(downloader.contentlen)
+                except Exception:
+                    downloader.contentlen = None
+            async for chunk in rsp.content.iter_chunked(16384):
+                dlfile.write(chunk)
         dlfile.close()
 
     async def upload(self, url, ulfile, data=None, uploader=None):
@@ -424,7 +488,8 @@ class WebConnection:
             data = uploader.get_buffer()
         else:
             raise Exception("Not implemented without uploader handler")
-        async with aiohttp.ClientSession(self.baseurl, cookie_jar=self.cookies, timeout=self.timeout) as session:
+        # aiohttp 3.9 may keep a connection whose upload was rejected midway
+        async with self._session(reuse=False) as session:
             async with session.post(url, headers=upheaders, ssl=self.ssl, data=data) as rsp:
                 if rsp.status >= 200 and rsp.status < 300:
                     expect_type = rsp.headers.get('Content-Type', '')

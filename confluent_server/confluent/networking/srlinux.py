@@ -22,7 +22,9 @@ class SRLinuxClient:
             self.password = self.password.decode()
         except Exception:
             pass
-        self.wc = webclient.WebConnection(switch, port=443, verifycallback=cv)
+        # Not known to cope with keepalive
+        self.wc = webclient.WebConnection(
+            switch, port=443, verifycallback=cv, keepalive=False)
         self.wc.set_basic_credentials(self.user, self.password)
         self.rpc_id = 1
 
