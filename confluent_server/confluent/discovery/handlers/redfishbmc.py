@@ -197,8 +197,11 @@ class NodeHandler(generic.NodeHandler):
                         _, status = await wc.grab_json_response_with_status('/redfish/v1/Managers')
                         tries = 10
                         while status >= 300 and tries:
+                            tries -= 1
                             await asyncio.sleep(1)
                             _, status = await wc.grab_json_response_with_status('/redfish/v1/Managers')
+                        if status >= 300:
+                            raise Exception("BMC does not accept the new password")
                     return wc
 
             if status > 400:

@@ -453,6 +453,7 @@ class NodeHandler(immhandler.NodeHandler):
                     tries = 2
                     tmpaccount = None
                     while status != 200:
+                        tries -= 1
                         rsp, status = await wc.grab_json_response_with_status(
                             '/redfish/v1/AccountService/Accounts/{0}'.format(uid))
                         if status >= 500:
@@ -466,7 +467,7 @@ class NodeHandler(immhandler.NodeHandler):
                         if status != 200:
                             rsp = json.loads(rsp)
                             if rsp.get('error', {}).get('code', 'Unknown') in ('Base.1.8.GeneralError', 'Base.1.12.GeneralError', 'Base.1.14.GeneralError', 'Base.1.18.GeneralError', 'Base.1.21.GeneralError'):
-                                if tries:
+                                if tries > 0:
                                     await asyncio.sleep(4)
                                 elif tmpaccount:
                                     await wc.grab_json_response_with_status(tmpaccount, method='DELETE')
