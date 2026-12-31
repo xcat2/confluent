@@ -40,6 +40,7 @@ currlocale = 'en_US.UTF-8'
 currtzvintage = None
 inflight_sshcerts = {}
 MAX_INFLIGHT_SSHCERTS = 24
+clusternames = {}
 
 def cleanup_inflight_sshcerts():
     now = time.monotonic()
@@ -487,14 +488,13 @@ async def handle_request(req, make_response, mimetype):
         nodes, _ = await get_cluster_list(nodename, cfg)
         if isgeneric:
             mrsp = await make_response('text/plain', 200, 'OK')
-            for node in util.natural_sort(nodes):
-                await mrsp.write(f'{node}\n'.encode('utf-8'))
+            await mrsp.write(''.join(f'{node}\n' for node in nodes).encode('utf-8'))
         else:
             mrsp = await make_response(retype, 200, 'OK')
             if retype == 'application/yaml':
-                await mrsp.write(listdump(list(util.natural_sort(nodes))))
+                await mrsp.write(listdump(nodes))
             else:
-                await mrsp.write(dumper(list(util.natural_sort(nodes))))
+                await mrsp.write(dumper(nodes))
         return mrsp
     elif reqpath == '/self/remoteconfigbmc' and reqbody:
         try:
@@ -712,6 +712,18 @@ async def get_cluster_list(nodename=None, cfg=None):
     if nodes is None:
         autonodes = True
         nodes = set(cfg.list_nodes())
+    return await get_cluster_names(frozenset(nodes), autonodes, cfg)
+
+
+async def get_cluster_names(members, autonodes, cfg):
+    # Every deploying node needs this, so keep the result for a moment. It is
+    # shared, so it must not depend on the node that asks
+    now = time.monotonic()
+    for expired in [x for x in clusternames if clusternames[x][0] < now]:
+        del clusternames[expired]
+    if (members, autonodes) in clusternames:
+        return clusternames[(members, autonodes)][1:]
+    nodes = set(members)
     domain = None
     for node in list(util.natural_sort(nodes)):
         if domain is None:
@@ -733,4 +745,6 @@ async def get_cluster_list(nodename=None, cfg=None):
     nodes.add('127.0.0.1')
     nodes.add('localhost')
     nodes.add('localhost.domain')
+    nodes = util.natural_sort(nodes)
+    clusternames[(members, autonodes)] = (time.monotonic() + 1, nodes, domain)
     return nodes, domain
