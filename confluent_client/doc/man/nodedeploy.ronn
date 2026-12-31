@@ -43,4 +43,9 @@ deployment status.
   `# nodedeploy d4`  
   `d4: pending: centos-8.2-x86_64-default (node authentication armed)`  
 
+* Find diskless nodes that did not boot their new profile yet:
+  `# nodedeploy d5-d6`  
+  `d5: pending: compute-v2 (booted - 12/18/2026 09:12:40)`  
+  `d6: pending: compute-v2, last deployed: compute-v1 (node authentication armed)`  
+
 
