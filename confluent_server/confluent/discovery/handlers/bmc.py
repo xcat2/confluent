@@ -63,11 +63,11 @@ class NodeHandler(generic.NodeHandler):
             'secret.hardwaremanagementuser', {}).get('value', None)
         passwd = creds.get(nodename, {}).get(
             'secret.hardwaremanagementpassword', {}).get('value', None)
+        havecustomcreds = False
         try:
             ic = await self._get_ipmicmd()
             passwd = self.DEFAULT_PASS
         except pygexc.IpmiException:
-            havecustomcreds = False
             if user is not None and user != self.DEFAULT_USER:
                 havecustomcreds = True
             else:
@@ -84,8 +84,8 @@ class NodeHandler(generic.NodeHandler):
             ic.register_key_handler(vc)
         currusers = await ic.get_users()
         lanchan = await ic.get_network_channel()
-        userdata = await ic.xraw_command(netfn=6, command=0x44, data=(lanchan,
-                                                                1))
+        userdata = await ic.raw_command(netfn=6, command=0x44, data=(lanchan,
+                                                               1))
         userdata = bytearray(userdata['data'])
         maxusers = userdata[0] & 0b111111
         enabledusers = userdata[1] & 0b111111

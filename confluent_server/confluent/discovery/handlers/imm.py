@@ -86,7 +86,7 @@ class NodeHandler(bmchandler.NodeHandler):
             # we are a dense platform, but the SLP data did not give us slot
             # attempt to probe using IPMI
             ipmicmd = await self._get_ipmicmd()
-            guiddata = await ipmicmd.xraw_command(netfn=6, command=8)
+            guiddata = await ipmicmd.raw_command(netfn=6, command=8)
             self.info['uuid'] = pygutil.decode_wireformat_uuid(
                 guiddata['data']).lower()
             await ipmicmd.oem_init()
