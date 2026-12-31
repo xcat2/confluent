@@ -29,6 +29,11 @@ for proxy_var in ['http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL
 class InvalidApiKey(Exception):
     pass
 
+class HTTPError(Exception):
+    def __init__(self, status, body):
+        Exception.__init__(self, body)
+        self.status = status
+
 def msg_align(len):
     return (len + 3) & ~3
 
@@ -564,7 +569,7 @@ class HTTPSClient(client.HTTPConnection, object):
                 host = self.check_connections()
                 client.HTTPConnection.__init__(self, host, self.port)
 
-        raise Exception(rsp.read())
+        raise HTTPError(rsp.status, rsp.read())
 
 def get_current_vmnic_vswitch():
     uplinkmatch = re.compile(r'^\s*Uplinks:\s*(.*)')
@@ -733,6 +738,14 @@ if __name__ == '__main__':
         sys.stdout.write(mclient.check_connections())
     else:
         try:
-            sys.stdout.buffer.write(mclient.grab_url(sys.argv[1], data))
-        except AttributeError:
-            sys.stdout.write(mclient.grab_url(sys.argv[1], data))
+            try:
+                sys.stdout.buffer.write(mclient.grab_url(sys.argv[1], data))
+            except AttributeError:
+                sys.stdout.write(mclient.grab_url(sys.argv[1], data))
+        except HTTPError as e:
+            # exit 44 on 404, an endpoint older servers lack, else 1
+            msg = e.args[0]
+            if not isinstance(msg, str):
+                msg = msg.decode('utf8', 'replace')
+            sys.stderr.write(msg.rstrip('\n') + '\n')
+            sys.exit(44 if e.status == 404 else 1)

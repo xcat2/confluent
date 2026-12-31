@@ -1,0 +1,5 @@
+label: Firewall
+description: Enable or disable firewalld of the installed or diskless system
+compatible: [el, el-diskless, suse, suse-diskless]
+default: enable
+choices: [enable, disable]

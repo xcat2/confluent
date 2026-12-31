@@ -158,7 +158,7 @@ function _confluent_osdeploy_complete
     set -l args (_confluent_prior_args)
     set -l count (_confluent_arg_count)
     if test $count -eq 2
-        printf '%s\n' initialize export import importcheck updateboot rebase fetch
+        printf '%s\n' initialize export import importcheck updateboot rebase fetch features
     else if test (count $args) -ge 2
         switch $args[2]
             case initialize
@@ -178,6 +178,12 @@ function _confluent_osdeploy_complete
                     printf '%s\n' -n (confetty show /deployment/profiles | string replace -r '/' '')
                 else
                     _confluent_directory_complete
+                end
+            case features
+                if test $count -eq 3
+                    printf '%s\n' list show create
+                else if test $count -eq 4; and test "$args[3]" = show
+                    confetty show /deployment/features | string replace -r '/' ''
                 end
         end
     end

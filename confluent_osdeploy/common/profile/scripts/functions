@@ -62,6 +62,65 @@ sys.stdout.write(value + '\n')
 EOF
 }
 
+# Fetch the active features of the node once per shell
+function load_confluent_features() {
+    if [ -n "$confluentfeaturelist" ]; then
+        return 0
+    fi
+    local apiclient=/opt/confluent/bin/apiclient
+    if [ -f /etc/confluent/apiclient ]; then
+        apiclient=/etc/confluent/apiclient
+    fi
+    confluentfeaturelist=$(confluentpython $apiclient /confluent-api/self/features 2> /dev/null)
+    case $? in
+    0) ;;
+    44) confluentfeaturelist= ;;
+    *)
+        confluentfeaturelist=
+        echo "Unable to retrieve deployment features" >&2
+        return 1
+        ;;
+    esac
+    if [ -z "$confluentfeaturelist" ]; then
+        confluentfeaturelist='{}'
+    fi
+}
+
+# Print the value of a feature, e.g. 'confluent_feature ib', 1 if inactive
+function confluent_feature() {
+    if [ -z "$1" ]; then
+        echo "Usage: confluent_feature <feature>" >&2
+        return 2
+    fi
+    load_confluent_features || return 2
+    local line value
+    while IFS= read -r line; do
+        case "$line" in
+        "'$1':"*) value=${line#"'$1':"} ;;
+        "$1:"*) value=${line#"$1:"} ;;
+        *) continue ;;
+        esac
+        printf '%s\n' "${value# }" | sed -e "s/^'\(.*\)'\$/\1/" -e "s/''/'/g"
+        return 0
+    done <<< "$confluentfeaturelist"
+    return 1
+}
+
+# Export CONFLUENT_FEATURE and CONFLUENT_FEATURE_VALUE for a feature script
+function set_confluent_feature() {
+    unset CONFLUENT_FEATURE CONFLUENT_FEATURE_VALUE
+    case "$1" in
+    features/*/*) ;;
+    *) return 0 ;;
+    esac
+    CONFLUENT_FEATURE=${1#features/}
+    CONFLUENT_FEATURE=${CONFLUENT_FEATURE%%/*}
+    # here, not only in the subshell below, so the list is fetched once
+    load_confluent_features || return 1
+    CONFLUENT_FEATURE_VALUE=$(confluent_feature $CONFLUENT_FEATURE) || return 1
+    export CONFLUENT_FEATURE CONFLUENT_FEATURE_VALUE
+}
+
 # Print deployment.installedargs from a deploycfg, by default
 # /etc/confluent/confluent.deploycfg, undoing its yaml single quoting.
 function confluent_installedargs() {
@@ -102,49 +161,89 @@ function set_confluent_vars() {
     export confluent_profile confluent_mgr nodename
 }
 
+# Fetch from the profile scripts, or from confluentscriptroot for one fetch
 fetch_remote() {
     curlargs=(-x "")
     if [ -f /etc/confluent/ca.pem ]; then
         curlargs=(-x "" --cacert /etc/confluent/ca.pem)
     fi
     set_confluent_vars
-    mkdir -p $(dirname $1)
+    local scriptroot=${confluentscriptroot:-os/$confluent_profile/scripts}
+    unset confluentscriptroot
+    mkdir -p "$(dirname "$1")"
     whost=$confluent_mgr
     if [[ "$whost" == *:* ]] && [[ "$whost" != *[* ]] ; then
         whost="[$whost]"
     fi
-    curl -gf -sS "${curlargs[@]}" https://$whost/confluent-public/os/$confluent_profile/scripts/$1 > $1
-    if [ $? != 0 ]; then echo $1 failed to download; return 1; fi
+    local scriptpath=$scriptroot/$1
+    scriptpath=${scriptpath//%/%25}
+    scriptpath=${scriptpath// /%20}
+    scriptpath=${scriptpath//$'\t'/%09}
+    scriptpath=${scriptpath//\?/%3F}
+    scriptpath=${scriptpath//\#/%23}
+    curl -gf -sS "${curlargs[@]}" "https://$whost/confluent-public/$scriptpath" > "$1"
+    if [ $? != 0 ]; then echo "$1 failed to download"; return 1; fi
 }
 
 source_remote_parts() {
-    unset confluentscripttmpdir
-    initconfluentscriptstmp
-    apiclient=/opt/confluent/bin/apiclient
-    if [ -f /etc/confluent/apiclient ]; then
-        apiclient=/etc/confluent/apiclient
-    fi
-    scriptlist=$(confluentpython $apiclient /confluent-api/self/scriptlist/$1|sed -e 's/^- //')
-    for script in $scriptlist; do
-        source_remote $1/$script
-    done
-    rm -rf $confluentscripttmpdir
-    unset confluentscripttmpdir
+    remote_parts source_remote "$1"
 }
 
 run_remote_parts() {
-    unset confluentscripttmpdir
+    remote_parts run_remote "$1"
+}
+
+# Run all profile and feature scripts of a phase with run_remote or
+# source_remote
+remote_parts() {
+    local script scriptlist partsrc
+    unset confluentscripttmpdir confluentfeaturelist
     initconfluentscriptstmp
+    set_confluent_vars
     apiclient=/opt/confluent/bin/apiclient
     if [ -f /etc/confluent/apiclient ]; then
         apiclient=/etc/confluent/apiclient
     fi
-    scriptlist=$(confluentpython $apiclient /confluent-api/self/scriptlist/$1|sed -e 's/^- //')
-    for script in $scriptlist; do
-        run_remote $1/$script
-    done
+    scriptlist=$(confluentpython $apiclient /confluent-api/self/scripts/$2 2> $confluentscripttmpdir/scripts.err)
+    partsrc=$?
+    if [ $partsrc = 44 ]; then
+        # a server without deployment features
+        scriptlist=$(confluentpython $apiclient /confluent-api/self/scriptlist/$2 2> $confluentscripttmpdir/scripts.err)
+        partsrc=$?
+        scriptlist=$(printf '%s\n' "$scriptlist" | sed -e '/^$/d' -e "s!^- !os/$confluent_profile/scripts/$2/!")
+    fi
+    if [ $partsrc = 0 ]; then
+        # Leave stdin available to each script.
+        while IFS= read -r -u 3 script; do
+            script=${script#- }
+            [ -n "$script" ] || continue
+            remote_path "$1" "$script" 3<&- || partsrc=$?
+        done 3<<< "$scriptlist"
+    else
+        cat $confluentscripttmpdir/scripts.err
+    fi
     rm -rf $confluentscripttmpdir
     unset confluentscripttmpdir
+    return $partsrc
+}
+
+# Run or source a script by its /self/scripts path, the root is
+# os/<profile>/scripts or features/<name>/scripts, e.g.
+# 'remote_path run_remote features/ib/scripts/post.d/30-ib.sh'
+remote_path() {
+    local runner=$1
+    shift
+    confluentscriptrel=${1#*/*/*/}
+    confluentscriptroot=${1%"/$confluentscriptrel"}
+    if set_confluent_feature "$1"; then
+        "$runner" "$confluentscriptrel" "${@:2}"
+        retcode=$?
+    else
+        echo "Skipping $1, its feature is not active on this node or its value could not be retrieved"
+        retcode=1
+    fi
+    unset confluentscriptroot confluentscriptrel CONFLUENT_FEATURE CONFLUENT_FEATURE_VALUE
+    return $retcode
 }
 
 set_selinux_context() {
@@ -158,16 +257,16 @@ source_remote() {
     local unsettmpdir=0
     echo
     echo '---------------------------------------------------------------------------'
-    echo Sourcing $1 from https://$confluent_mgr/confluent-public/os/$confluent_profile/scripts/
+    echo "Sourcing $1 from https://$confluent_mgr/confluent-public/${confluentscriptroot:-os/$confluent_profile/scripts}/"
     if [ -z "$confluentscripttmpdir" ]; then
         unsettmpdir=1
     fi
     initconfluentscriptstmp
     echo Sourcing from $confluentscripttmpdir
     cd $confluentscripttmpdir
-    fetch_remote $1
+    fetch_remote "$1"
     if [ $? != 0 ]; then
-        echo $1 failed to download
+        echo "$1 failed to download"
         cd - > /dev/null
         if [ "$unsettmpdir" = 1 ]; then
             rm -rf $confluentscripttmpdir
@@ -175,10 +274,11 @@ source_remote() {
         fi
         return 1
     fi
-    chmod +x $1
+    chmod +x "$1"
     cmd=$1
     shift
-    source ./$cmd
+    source "./$cmd"
+    retcode=$?
     cd - > /dev/null
     if [ "$unsettmpdir" = 1 ]; then
         rm -rf $confluentscripttmpdir
@@ -194,16 +294,16 @@ run_remote() {
     set_confluent_vars
     echo
     echo '---------------------------------------------------------------------------'
-    echo Running $requestedcmd from https://$confluent_mgr/confluent-public/os/$confluent_profile/scripts/
+    echo "Running $requestedcmd from https://$confluent_mgr/confluent-public/${confluentscriptroot:-os/$confluent_profile/scripts}/"
     if [ -z "$confluentscripttmpdir" ]; then
         unsettmpdir=1
     fi
     initconfluentscriptstmp
     echo Executing in $confluentscripttmpdir
     cd $confluentscripttmpdir
-    fetch_remote $1
+    fetch_remote "$1"
     if [ $? != 0 ]; then
-        echo $requestedcmd failed to download
+        echo "$requestedcmd failed to download"
         cd - > /dev/null
         if [ "$unsettmpdir" = 1 ]; then
             rm -rf $confluentscripttmpdir
@@ -211,11 +311,11 @@ run_remote() {
         fi
         return 1
     fi
-    chmod +x $1
+    chmod +x "$1"
     cmd=$1
     set_selinux_context system_u:object_r:bin_t:s0 "$cmd"
     shift
-    ./$cmd $*
+    "./$cmd" "$@"
     retcode=$?
     if [ $retcode -ne 0 ]; then
         echo "$requestedcmd exited with code $retcode"

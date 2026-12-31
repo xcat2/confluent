@@ -1,0 +1,14 @@
+label: SELinux
+description: >-
+  SELinux mode of the installed or diskless system. For diskless
+  enforcing mode, the image must have SELinux enabled and files labeled.
+  On EL8 and newer, use imgutil build --selinux.
+compatible: [el, el-diskless, suse16, suse16-diskless]
+default: enforcing
+choices: [enforcing, permissive, disable]
+kernelargs:
+  disable: selinux=0
+  permissive: enforcing=0
+installedargs:
+  disable: selinux=0
+  permissive: enforcing=0

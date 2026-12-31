@@ -38,6 +38,9 @@ reboot
 %include /tmp/cryptpkglist
 %end
 
+# From feature pre.d scripts, before kickstart.custom can override them
+%include /tmp/kickstart.features
+
 # A kickstart.custom file is provided to enable easily adding
 # kickstart content without modifying the stock file.
 # While the stock file may be safely modified, using the .custom
@@ -46,6 +49,7 @@ reboot
 %include /tmp/kickstart.custom
 
 %pre
+touch /tmp/kickstart.features
 v4cfg=$(grep ^ipv4_method: /etc/confluent/confluent.deploycfg)
 v4cfg=${v4cfg#ipv4_method: }
 if [ "$v4cfg" = "static" ] || [ "$v4cfg" = "dhcp" ]; then
