@@ -478,6 +478,9 @@ async def _find_service(service, target):
         timeout = deadline - util.monotonic_time()
         if timeout < 0:
             timeout = 0
+    for sock in (net4, net6):
+        cloop.remove_reader(sock)
+        sock.close()
     if deferparse:
         await asyncio.sleep(2.2)
     for dp in deferparse:
