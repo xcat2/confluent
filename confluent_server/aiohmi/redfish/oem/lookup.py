@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import aiohmi.exceptions as exc
 import aiohmi.redfish.oem.dell.main as dell
 import aiohmi.redfish.oem.generic as generic
 import aiohmi.redfish.oem.lenovo.main as lenovo
@@ -45,21 +46,19 @@ async def get_oem_handler(sysinfo, sysurl, webclient, cache, cmd, rootinfo={}):
                                                  cmd, rootinfo)
     # The manager document names the vendor on implementations that do not say
     # so at the service root or on the system, so consult it before settling for
-    # generic. During the early invocation the client cannot fetch it through
-    # cmd yet, so ask for it directly.
+    # generic. During the early invocation cmd does not know its manager yet, so
+    # look it up from the service root.
     bmcinfo = {}
     if rootinfo:
         managers = rootinfo.get('Managers', {}).get('@odata.id', None)
         if managers:
-            mgrcol, status = await webclient.grab_json_response_with_status(
-                managers)
-            if status == 200:
+            try:
+                mgrcol = await cmd._do_web_request(managers)
                 for manager in mgrcol.get('Members', []):
-                    mgrinfo, status = await webclient.grab_json_response_with_status(
-                        manager['@odata.id'])
-                    if status == 200:
-                        bmcinfo = mgrinfo
+                    bmcinfo = await cmd._do_web_request(manager['@odata.id'])
                     break
+            except exc.PyghmiException:
+                pass
     else:
         if await cmd.get_bmcurl():
             bmcinfo = await cmd.bmcinfo()

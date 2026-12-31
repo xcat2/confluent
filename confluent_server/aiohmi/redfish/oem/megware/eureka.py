@@ -57,22 +57,18 @@ class OEMHandler(generic.OEMHandler):
         """
         if not self._varsysurl and 'Systems' in self._rootinfo:
             systems = self._rootinfo['Systems']['@odata.id']
-            res = await self.webclient.grab_json_response_with_status(systems)
-            if res[1] == 401:
-                raise exc.PyghmiException('Access Denied')
-            elif res[1] < 200 or res[1] >= 300:
-                raise exc.PyghmiException(repr(res[0]))
-            members = res[0].get('Members', [])
+            members = (await self._do_web_request(systems)).get('Members', [])
             if len(members) == 1:
                 self._varsysurl = members[0]['@odata.id']
             elif len(members) > 1:
                 for member in members:
-                    murlinfo, status = await self.webclient.grab_json_response_with_status(
-                        member['@odata.id'])
-                    if status == 200:
-                        if murlinfo.get('Status', {}).get('State') == 'Enabled':
-                            self._varsysurl = member['@odata.id']
-                            break
+                    try:
+                        murlinfo = await self._do_web_request(member['@odata.id'])
+                    except exc.PyghmiException:
+                        continue
+                    if murlinfo.get('Status', {}).get('State') == 'Enabled':
+                        self._varsysurl = member['@odata.id']
+                        break
                 if not self._varsysurl:
                     self._varsysurl = members[0]['@odata.id']
         return self._varsysurl

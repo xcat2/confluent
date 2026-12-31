@@ -28,6 +28,7 @@ import sys
 
 import aiohmi.constants as const
 import aiohmi.exceptions as exc
+import aiohmi.redfish.oem.generic as generic
 import aiohmi.redfish.oem.lookup as oem
 from aiohmi.util.parse import parse_time
 import aiohmi.util.webclient as webclient
@@ -159,6 +160,8 @@ class Command(object):
         self.wc.set_header('Content-Type', 'application/json')
         if 'Systems' not in overview and 'Managers' not in overview:
             raise exc.PyghmiException('Redfish not ready')
+        self._urlcache['/redfish/v1/'] = {'contents': overview,
+                                          'vintage': os.times()[4]}
         if 'SessionService' in overview:
             await self._get_session_token(self.wc)
         self.powerurl = None
@@ -166,12 +169,15 @@ class Command(object):
         self._initsysurl = sysurl
         tmpoem = await oem.get_oem_handler({}, sysurl, self.wc, self._urlcache, self,
                                     rootinfo=overview)
-        self._varbmcurl = await tmpoem.get_default_mgrurl()        
         if 'Systems' in overview:
             self.sysurl = await tmpoem.get_default_sysurl()
             sysinfo = await self.sysinfo()
             self.powerurl = sysinfo.get('Actions', {}).get(
                 '#ComputerSystem.Reset', {}).get('target', None)               
+        # The system usually names its manager, so only ask the manager
+        # collection when it does not
+        if not await self.get_bmcurl():
+            self._varbmcurl = await tmpoem.get_default_mgrurl()
         return self
 
     async def _get_session_token(self, wc):
@@ -488,7 +494,9 @@ class Command(object):
             return {}
         try:
             return await self._do_web_request(self.sysurl)
-        except exc.RedfishError:
+        except exc.RedfishError as re:
+            if 'Access Denied' in str(re):
+                raise
             self.sysurl = None
             return {}
 
@@ -596,6 +604,8 @@ class Command(object):
                 if 'If-Match' in wc.stdheaders:
                     del wc.stdheaders['If-Match']
 
+        if res[1] == 401:
+            raise generic.access_denied(res[0])
         if res[1] < 200 or res[1] >= 300:
             try:
                 info = json.loads(res[0])
@@ -608,7 +618,7 @@ class Command(object):
                 errmsg = ','.join(errmsg)
                 msgid = ','.join(msgid)
                 raise exc.RedfishError(errmsg, msgid=msgid)
-            except (ValueError, KeyError):
+            except (ValueError, KeyError, AttributeError, TypeError):
                 raise exc.PyghmiException(str(url) + ":" + str(res[0]))
         if payload is None and method is None:
             self._urlcache[url] = {'contents': res[0],
@@ -1489,9 +1499,9 @@ class Command(object):
     async def oem(self):
         if not self._oem:
             if self.sysurl:
-                await self._do_web_request(self.sysurl, cache=False)  # This is to trigger token validation and renewel
+                await self._do_web_request(self.sysurl, cache=5)  # This is to trigger token validation and renewel
             elif self._varbmcurl:
-                await self._do_web_request(self._varbmcurl, cache=False)  # This is to trigger token validation and renewel
+                await self._do_web_request(self._varbmcurl, cache=5)  # This is to trigger token validation and renewel
             sysinfo = await self.sysinfo()
             self._oem = await oem.get_oem_handler(
                 sysinfo, self._initsysurl, self.wc, self._urlcache, self)
