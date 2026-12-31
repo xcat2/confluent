@@ -391,11 +391,12 @@ class TimedAndSizeRotatingFileHandler(BaseRotatingHandler):
         """
         Init the max number of log files for current time.
         """
-        dirName, baseName = os.path.split(self.textpath)
+        # node1.2 may also be the log of a node with that name, node1.cbl.2 not
+        dirName, baseName = os.path.split(self.binpath)
         prefix = baseName + "."
         if dirName not in self.dirContents or self.dirContents[dirName][1] < time.time():
             self.dirContents[dirName] = (os.listdir(dirName), time.time() + 5)
-        matchexp = re.compile(rf'^{prefix}\.\d+$')
+        matchexp = re.compile(re.escape(prefix) + r'\d+$')
         fileNames = [f for f in self.dirContents[dirName][0]
                      if matchexp.match(f)]
         plen = len(prefix)
@@ -431,13 +432,14 @@ class TimedAndSizeRotatingFileHandler(BaseRotatingHandler):
             os.rename(self.binpath, dbfn)
         if os.path.exists(self.textpath):
             os.rename(self.textpath, dtfn)
-        self._deleteFilesForSizeRolling()
+        if self.backupCount > 0:
+            self._deleteFilesForSizeRolling()
         return dbfn, dtfn
 
     def _deleteFilesForSizeRolling(self):
         # Only needed here, and too slow to do for every node at startup
         self.initSizeRollingCount()
-        for i in range(self.sizeRollingCount, self.backupCount -1, -1):
+        for i in range(self.sizeRollingCount, self.backupCount, -1):
             dbfn = "%s.%d" % (self.binpath, i)
             dtfn = "%s.%d" % (self.textpath, i)
             if os.path.exists(dbfn):
